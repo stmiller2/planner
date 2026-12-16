@@ -599,6 +599,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
       assert.deepStrictEqual(await n(), was);
     });
+    await check('two quick trackpad swipes on the calendar take two weeks; one swipe with its momentum takes one', async () => {
+      // a swipe as wheel events 16 ms apart: a push (deltas rising), then momentum (decaying); the second one starts
+      // while the first one's step is still sliding
+      const swipe = n => [10, 20, 30, 40].concat(Array.from({ length: n }, (_, i) => 40 * Math.pow(0.93, i + 1)));
+      const weeks = seq => page.evaluate(async seq => {
+        const start = ui.viewStart, el = () => document.querySelector('#grid .day:not(.nb) .dn');
+        for (const d of seq) { el().dispatchEvent(new WheelEvent('wheel', { deltaY: d, bubbles: true, cancelable: true })); await new Promise(r => setTimeout(r, 16)); }
+        await new Promise(r => setTimeout(r, 900));
+        return diffDays(ui.viewStart, start) / 7;
+      }, seq);
+      assert.strictEqual(await weeks(swipe(120)), 1);
+      assert.strictEqual(await weeks(swipe(8).concat(swipe(60))), 2);
+      await page.click('#todayBtn'); await sleep(400);
+    });
     await check('Timeline: 12 / 8 / 4 weeks', async () => {
       await page.keyboard.press('-'); await sleep(300);
       await page.click('#admRange button[data-v="8"]'); await sleep(300);

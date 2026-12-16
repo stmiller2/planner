@@ -368,7 +368,11 @@ Four places can need text when something changes. Update them only where the cha
   takes the same step as ‹ › and the arrow keys (`weekShift(dir)`, plain ease-out), on from where the pull got to.
 - Calendar wheel: a gesture starting over a day's list that can scroll scrolls the list; once the list is at its end,
   the gesture is taken over (`reclaim` in wheelSteps, ui/dom.js), locked like after a step: only a fresh push (speed
-  rising, not the swipe's momentum) and one more pull then change the week.
+  rising, not the swipe's momentum) and one more pull then change the week. After a step, a push counts once the speed
+  has fallen well below its peak since the step and then rises over two events (`peak` / `fell`), even while the step
+  still slides: `land` (calendar: weekAnim.finish; day view: dayAnim.finish) lands it first, so two quick trackpad
+  swipes take two steps. Check changes to it with synthetic wheel events (a push of rising deltas, then decaying
+  momentum): one swipe must still take one step.
 - A conflict bar's room (`.cf-gap`, `daySlots` in renderCal) is kept only on the days the bar covers, tall enough
   for the lowest bar over that day.
 - The calendar's gap must open where the drop would actually land, which for a day holding failed attempts is not

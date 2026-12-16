@@ -238,21 +238,28 @@ function tween(ms, frame, done) {
 
 /* Scroll gestures that step one unit (a week, a day) per swipe, used by the calendar and the day view. While you
    scroll, the view follows your fingers a little (follow(acc)); once you've pulled past `pull` px it takes a step
-   (step(±1)); let go before that and it springs back (back()). One step per gesture: the trackpad's momentum
-   after a step is ignored until a fresh push (speed rising over several events in a row). Timing uses each event's
+   (step(±1)); let go before that and it springs back (back()). One step per push: the trackpad's momentum after a
+   step is ignored until a fresh push, which can come while the step still slides (a second quick swipe): once the
+   speed has fallen well below its peak since the step, it rising again over two events in a row starts a new pull
+   (o.land() first lands a step still sliding). Timing uses each event's
    own timestamp, so events that queue up while a busy view is drawn don't look like a pause (= a new gesture).
    o.axis(e) -> [px along the stepping axis, px across]; o.claim(e, along, across) decides, at the start of a
-   gesture, whether it's ours (else the browser scrolls as usual); o.busy() is true while a step is animating.
+   gesture, whether it's ours (else the browser scrolls as usual); o.busy() is true while a step is animating;
+   o.land() (optional) ends that animation at once.
    handler(e, canPrevent): canPrevent = false for events from a passive listener (it then can't stop the scroll). */
 const WEEK_GAP = 160, WEEK_SLIDE_MS = 280;   // ms of quiet that ends a gesture; ms a step's slide takes
 function wheelSteps(o) {
-  let g = { acc: 0, last: 0, v: 0, rises: 0, locked: false, stepAt: 0, mine: false, endT: null };
+  // (peak / fell: the fastest it has gone since a step, and whether it has since slowed well below that)
+  let g = { acc: 0, last: 0, v: 0, rises: 0, locked: false, stepAt: 0, mine: false, endT: null, peak: 0, fell: false };
   const handler = (e, canPrevent = true) => {
     if (o.skip(e)) return;
     const t = e.timeStamp, dt = t - g.last, fresh = dt > WEEK_GAP;
     const [d, across] = o.axis(e);
     if (o.ignore && o.ignore(e)) { g.last = t; return; }
-    if (fresh) g = { acc: 0, last: t, v: 0, rises: 0, locked: false, stepAt: 0, mine: o.claim(e, d, across), endT: null, extra: 0 };
+    if (fresh) {
+      g = { acc: 0, last: t, v: 0, rises: 0, locked: false, stepAt: 0, mine: o.claim(e, d, across), endT: null, extra: 0, peak: 0, fell: false };
+      if (g.mine && o.land && o.busy()) o.land();   // (a new swipe while the last step slides: it lands first)
+    }
     g.last = t;
     // speed rather than per-event size: when events bunch up, one event can carry several events' worth of scroll
     const v = Math.abs(d) / Math.max(dt, 8);
@@ -262,17 +269,18 @@ function wheelSteps(o) {
     // counts from a fresh push.
     if (!g.mine) {
       if (!(o.reclaim && o.claim(e, d, across))) return;
-      g.mine = true; g.acc = 0; g.extra = o.reclaim; g.locked = true; g.stepAt = t - WEEK_SLIDE_MS - 1; g.rises = 0;
+      g.mine = true; g.acc = 0; g.extra = o.reclaim; g.locked = true; g.stepAt = t - WEEK_SLIDE_MS - 1; g.rises = 0; g.fell = true;
     }
     if (canPrevent) e.preventDefault();
     if (g.locked) {
-      if (!o.busy() && t - g.stepAt > WEEK_SLIDE_MS && g.rises >= 3 && v > 0.3) { g.locked = false; g.acc = 0; }
+      g.peak = Math.max(g.peak, v); if (v < g.peak * 0.6) g.fell = true;
+      if (g.fell && t - g.stepAt > 50 && g.rises >= 2 && v > 0.3) { g.locked = false; g.acc = 0; if (o.land && o.busy()) o.land(); }
       else return;
     }
     if (o.waitWhileBusy && o.busy()) return;
     g.acc += d;
     clearTimeout(g.endT);
-    if (Math.abs(g.acc) >= o.pull + g.extra) { g.locked = true; g.stepAt = t; g.rises = 0; const dir = Math.sign(g.acc); g.acc = 0; o.step(dir); return; }
+    if (Math.abs(g.acc) >= o.pull + g.extra) { g.locked = true; g.stepAt = t; g.rises = 0; g.peak = v; g.fell = false; g.extra = 0; const dir = Math.sign(g.acc); g.acc = 0; o.step(dir); return; }
     o.follow(g.acc);
     g.endT = setTimeout(o.back, WEEK_GAP);
   };

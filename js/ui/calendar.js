@@ -321,6 +321,7 @@ const weekWheel = wheelSteps({
   },
   reclaim: WEEK_PULL,
   busy: () => !!weekAnim,
+  land: () => { weekAnim.finish(); clearTimeout(nbTimer); buildNeighbours(); },   // (a second quick swipe: the week it pulls in is built at once)
   step: dir => weekShift(dir),                                            // the same slide as ‹ › and the arrow keys
   follow: acc => setPull(acc * 0.35),                                    // with resistance
   back: () => { setPull(0, true); weekWheel.reset(); },                   // let go too early: springs back

@@ -320,6 +320,7 @@ const dayWheel = wheelSteps({
   axis: e => [wheelPx(e, e.deltaX), wheelPx(e, e.deltaY)],
   claim: (e, dx, dy) => Math.abs(dx) > Math.abs(dy),                     // an up / down scroll: hours or list scroll as usual
   busy: () => !!dayAnim, waitWhileBusy: true,
+  land: () => dayAnim.finish(),                                           // (a second quick swipe: the last one's glide lands first)
   step: daySlide,
   follow: acc => { enterStrip(); setStripX(dayStrip.W + clamp(acc * 0.35, -dayStrip.W, dayStrip.W)); },   // with resistance
   back: () => { if (!dayStrip || dayAnim) return; dayWheel.reset(); glide(dayStrip.W, 180, () => exitStrip(null)); },
