@@ -451,3 +451,71 @@ test('"Keep day-view times": a rescheduled task (and the later ones it shifts) k
   P.moveTask('a', null); P.moveTask('a', '2026-11-20');                     // unscheduled and back: its last slot
   assert.deepStrictEqual(j(P.planOf(P.findTask('a').task)), { date: '2026-11-20', start: 540, dur: 60 });
 });
+
+/* ---------- multi-day tasks ---------- */
+const days = (P, id) => j(P.findTask(id).task.occ.map(o => [o.date, o.done]));
+test('multi-day: switched on, a task keeps its date as its first day and drops its links; days are added, moved, ticked and taken off one by one', () => {
+  const P = load(plan([TH('t', [T('a', '2026-11-02'), T('b', '2026-11-02', { link: 'sameDay' }), T('c', '2026-11-03', { link: 'nextDay' })])]));
+  P.setMulti('b', true);
+  assert.deepStrictEqual(links(P, 't'), [null, null, null]);              // b stands alone: links to it and from it cut
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-02', false]]);
+  P.addOcc('b', '2026-11-05'); P.addOcc('b', '2026-11-04'); P.addOcc('b', '2026-11-04');   // (already on the 4th: nothing)
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-02', false], ['2026-11-04', false], ['2026-11-05', false]]);
+  assert.deepStrictEqual(j(P.dayTasks('2026-11-04').map(it => [it.k.id, it.k.date, !!it.k.oc])), [['b', '2026-11-04', true]]);
+  const oc = d => P.findTask('b').task.occ.find(o => o.date === d).id;
+  P.setOccDone('b', oc('2026-11-02'), true); P.setOccDone('b', oc('2026-11-04'), true);
+  assert.strictEqual(P.findTask('b').task.done, false);                    // not every day: not done in the sidebar
+  P.setOccDone('b', oc('2026-11-05'), true);
+  assert.strictEqual(P.findTask('b').task.done, true);
+  P.moveOcc('b', oc('2026-11-02'), '2026-11-09');                          // its first day moved: the task's date follows
+  assert.strictEqual(P.findTask('b').task.date, '2026-11-04');
+  P.moveOcc('b', oc('2026-11-09'), '2026-11-05');                          // onto another of its days: the two are one
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-04', true], ['2026-11-05', true]]);
+  P.moveTask('b', null, false, oc('2026-11-04'));                          // one day off
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-05', true]]);
+});
+
+test('multi-day: moving, ticking or unscheduling the whole task carries every day; switched off it keeps its first', () => {
+  const P = load(plan([TH('t', [T('a', '2026-11-02'), T('b', '2026-11-02')])]), { prefs: { shiftLater: true } });
+  P.setMulti('b', true); P.addOcc('b', '2026-11-04');
+  P.moveTask('a', '2026-11-03');                                           // later tasks shift by a day: both of b's days too
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-03', false], ['2026-11-05', false]]);
+  P.setDone('b', true);                                                    // the sidebar's checkbox: every day
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-03', true], ['2026-11-05', true]]);
+  P.setDone('b', false);
+  P.dateTasks(['b'], '2026-11-10');                                        // a date for the task: its first day goes there, the rest keep their distance
+  assert.deepStrictEqual(days(P, 'b'), [['2026-11-10', false], ['2026-11-12', false]]);
+  const o = P.findTask('b').task.occ[1].id;
+  P.setOccPlan('b', o, { start: 600, dur: 90 });
+  assert.deepStrictEqual(j(P.planOf(P.taskView('b', o))), { date: '2026-11-12', start: 600, dur: 90 });
+  assert.strictEqual(P.failTasks(['b']), null);                            // can't be marked failed
+  P.setMulti('b', false);
+  assert.deepStrictEqual([P.findTask('b').task.date, P.findTask('b').task.occ], ['2026-11-10', undefined]);
+  P.setMulti('b', true); P.moveTask('b', null);
+  assert.deepStrictEqual(days(P, 'b'), []);
+  const Q = load(j(P.state));                                              // saved and loaded again
+  assert.strictEqual(Q.findTask('b').task.multi, true);
+});
+
+test('a multi-day task on a conflict warns once per day it falls on', () => {
+  const P = load({ ...plan([TH('t', [T('b', '2026-11-02')])]), conflicts: [{ id: 'c', title: 'Away', start: '2026-11-04', end: '2026-11-06' }] }, { prefs: { conflictWarn: true } });
+  P.setMulti('b', true); P.addOcc('b', '2026-11-04'); P.addOcc('b', '2026-11-05');
+  assert.strictEqual(P.conflictHits().length, 2);
+});
+
+test('duplicating a task, thread and project: right after the original, nothing dated or done', () => {
+  const P = load(plan([TH('t', [T('a', '2026-11-02', { done: true }), T('b', '2026-11-03', { link: 'nextDay' }), T('c')], { threads: [TH('s', [T('x', '2026-11-05')], { after: 'b' })] })]));
+  const k = P.dupTask('a');                                                // a is chained to b: the copy goes after the chain
+  assert.deepStrictEqual(ids(P, 't'), ['a', 'b', k, 'c']);
+  assert.deepStrictEqual(j(P.findTask(k).task), { id: k, title: 'a', date: null, done: false, linkToPrev: null });
+  const t2 = P.dupThread('t'), c = P.findThread(t2).t;
+  assert.deepStrictEqual(j(P.state.projects[0].threads.map(t => t.id)), ['t', t2]);
+  assert.strictEqual(c.name, 't (copy)');
+  assert.deepStrictEqual(j(c.tasks.map(k => [k.title, k.date, k.done, k.linkToPrev])), [['a', null, false, null], ['b', null, false, 'nextDay'], ['a', null, false, null], ['c', null, false, null]]);
+  assert.strictEqual(c.threads[0].afterTask, c.tasks[2].id);               // the sub-thread sits where it did (after a's copy, now)
+  assert.notStrictEqual(c.threads[0].id, 's');
+  const s2 = P.dupThread('s');                                             // a sub-thread: beside it (in parallel)
+  assert.deepStrictEqual(j(P.findThread('t').t.threads.map(x => x.id)), ['s', s2]);
+  const p2 = P.dupProject('p');
+  assert.deepStrictEqual(j(P.state.projects.map(p => [p.id === p2 ? 'new' : p.id, p.name])), [['p', 'P'], ['new', 'P (copy)']]);
+});

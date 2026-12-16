@@ -476,11 +476,13 @@ $('#grid').addEventListener('click', e => {
 /* ---------- calendar: swiping up / down ---------- */
 /* The desktop's scroll, by touch: the days (and the week built ahead beyond them, buildNeighbours) follow the finger
    (setPull), with resistance past one week; let go past M_WTURN of a week, or with a hard flick, and the calendar steps on
-   (weekShift, from where the pull got to): one week, however fast the flick. Otherwise it springs back. */
+   (weekShift, from where the pull got to): one week, however fast the flick. Otherwise it springs back. A swipe that
+   starts while the last step is still sliding lands that step (weekAnim.finish) once it's seen to be a swipe, so two
+   quick swipes take two steps. */
 let mSw = null;   // a touch on the calendar that may become a swipe
 const M_WTURN = 0.4, M_WFLICK = 0.7;   // weeks step less readily than other swipes: pulled past this share of a week, or flicked this fast
 $('main').addEventListener('touchstart', e => {
-  if (!MOBILE || ui.dayView || admOpen || weekAnim || mSw || mEdge || e.touches.length !== 1) return;
+  if (!MOBILE || ui.dayView || admOpen || mSw || mEdge || e.touches.length !== 1) return;
   mSw = mTouch(e); mFollow(e, mCalMove, mCalEnd);
 }, { passive: true });
 function mCalMove(e) {
@@ -491,6 +493,7 @@ function mCalMove(e) {
     if (Math.hypot(dx, dy) < 8) return;
     s.axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
     // (a week opened up: the swipe puts it back, and that's all it does)
+    if (s.axis === 'y' && weekAnim) weekAnim.finish();   // (the last step still sliding: it lands now)
     if (s.axis === 'y' && mFocus) { mSw = null; mSwipedAt = Date.now(); mFocusSet(null); return; }
     // (R: how far it follows before resisting, and what a step is measured against: a week's usual share of the
     // calendar)
@@ -667,7 +670,7 @@ function mTask(t, k, loose) {
   const num = ['mt-n', loose && 'nn', chain && 'nb', chain && k.linkToPrev !== 'sameDay' && 'nbs', chain && !(nx && nx.linkToPrev === 'sameDay') && 'nbe',
     k.linkToPrev === 'nextDay' && 'cin', nx && nx.linkToPrev === 'nextDay' && 'cout'].filter(Boolean).join(' ');
   // (--nw: digits in the thread's biggest number, so every number box in it is as wide and same-day boxes meet: 9 and 10)
-  return `<div class="${cls}" data-id="${k.id}"><span class="mt-ck">${k.done ? ICON.check : ''}</span>${loose && !chain ? '' : `<span class="${num}" style="--nw:${String(t.tasks.length).length}">${loose ? '' : i + 1}</span>`}<span class="mt-tt">${esc(k.title)}${noteMark(k)}</span><span class="mt-d">${k.done ? '' : k.date ? fmtRelative(k.date) : 'no date'}</span></div>`;
+  return `<div class="${cls}" data-id="${k.id}"><span class="mt-ck">${k.done ? ICON.check : ''}</span>${loose && !chain ? '' : `<span class="${num}" style="--nw:${String(t.tasks.length).length}">${loose ? '' : i + 1}</span>`}<span class="mt-tt">${esc(k.title)}${noteMark(k)}</span><span class="mt-d">${k.done ? '' : k.date ? fmtRelative(k.date) + (k.multi && k.occ.length > 1 ? ` +${k.occ.length - 1}` : '') : 'no date'}</span></div>`;
 }
 $('#tree').addEventListener('click', e => {
   if (!MOBILE) return;
@@ -753,22 +756,33 @@ function mAsk(o) {
   box.classList.remove('m-low'); mAskFit(); box.classList.add('on'); check();
   setTimeout(() => { inp.focus(); inp.select(); }, 30);
 }
-// Reschedule…: typed as on desktop ("fri", "11/26", "+3", "tm", "none"), or one tap on a common choice
-function mReschedule(id) {
+// Reschedule…: typed as on desktop ("fri", "11/26", "+3", "tm", "none"), or one tap on a common choice. oc: a
+// multi-day task's day (its menu opened on that day): just that day moves ("No date": it comes off)
+function mReschedule(id, oc = null) {
   const f = findTask(id); if (!f) return;
-  const cur = f.task.date || null, t = todayISO();
+  if (!occOf(f.task, oc)) oc = null;
+  const cur = (oc ? occOf(f.task, oc).date : f.task.date) || null, t = todayISO();
   const chips = [{ label: 'Today', value: t }, { label: 'Tomorrow', value: addDays(t, 1) }];
   if (cur) chips.push({ label: '+1 day', value: addDays(cur, 1) }, { label: '+1 week', value: addDays(cur, 7) }, { label: 'No date', value: null });
   else chips.push({ label: 'Next week', value: addDays(t, 7) });
-  mAsk({ title: 'Reschedule', menuFor: id, sub: f.task.title + (cur ? ` · now ${fmtShort(cur)}` : ' · not scheduled'), value: cur ? fmtShort(cur) : '', placeholder: 'e.g. fri, Nov 26, +3', chips,
+  mAsk({ title: oc ? 'Move this day' : 'Reschedule', menuFor: id, sub: f.task.title + (cur ? ` · now ${fmtShort(cur)}` : ' · not scheduled'), value: cur ? fmtShort(cur) : '', placeholder: 'e.g. fri, Nov 26, +3', chips,
     read: s => { const v = parseDateText(s); return v === null ? { ok: false, hint: 'try td, tm, Nov 26, etc.' } : v === '' ? { ok: true, hint: 'no date (unscheduled)', value: null } : { ok: true, hint: dayLabel(v), value: v }; },
     // (as Option on desktop: just this task, its links cut, the rest of its thread left where it is; where that differs)
-    toggle: mSplitMatters(f) ? { label: 'This task only', note: 'Unlinks and doesn’t shift later tasks' } : null,
+    toggle: !oc && mSplitMatters(f) ? { label: 'This task only', note: 'Unlinks and doesn’t shift later tasks' } : null,
     done: (v, only) => {
       if (v === cur || !findTask(id)) return;
-      moveTask(id, v, only);
-      mUndo(v ? `Moved to ${fmtShort(v)}` : 'Unscheduled');
+      moveTask(id, v, only, oc);
+      mUndo(v ? `Moved to ${fmtShort(v)}` : oc ? 'Day removed' : 'Unscheduled');
     } });
+}
+// Add a day…: a multi-day task on one more day (on desktop, a drop from the sidebar: addOcc)
+function mAddDay(id) {
+  const f = findTask(id); if (!f || !f.task.multi) return;
+  const t = todayISO(), last = f.task.occ.length ? f.task.occ[f.task.occ.length - 1].date : null;
+  const chips = [{ label: 'Today', value: t }, { label: 'Tomorrow', value: addDays(t, 1) }].concat(last ? [{ label: `${fmtShort(addDays(last, 1))}`, value: addDays(last, 1) }] : []);
+  mAsk({ title: 'Add a day', menuFor: id, sub: f.task.title + (f.task.occ.length ? ` · on ${plural(f.task.occ.length, 'day')}` : ''), value: '', placeholder: 'e.g. fri, Nov 26, +3', ok: 'Add', chips,
+    read: s => { const v = parseDateText(s); return !v ? { ok: false, hint: v === null ? 'try td, tm, Nov 26, etc.' : '' } : f.task.occ.some(o => o.date === v) ? { ok: false, hint: `Already on ${fmtShort(v)}` } : { ok: true, hint: dayLabel(v), value: v }; },
+    done: v => { if (addOcc(id, v)) mUndo(`Added ${fmtShort(v)}`); } });
 }
 // Rename…: a task ('k'), thread ('t') or project ('p'); also what naming a new thread or project opens (startRename:
 // fresh), where Cancel takes the new one away again (mDropNew)
@@ -796,7 +810,7 @@ const mRename = id => mRenameAny('k', id);
    the thread it most likely goes in (mGuessThread; from a thread's menu, that thread) shown above. A tap there lists
    every project's threads and sub-threads as the drawer shows them (color dots, indented; mThreadRows) to pick
    another. A date is optional (typed as anywhere else). Undated, it goes at the end of the thread (addTasks); dated,
-   where that date falls among the thread's tasks (addDayTasks). Add keeps the box open for the next one; Done closes it. */
+   where that date falls among the thread's tasks (addDayTasks). Add (or Enter) adds it and closes the box. */
 /* Which thread a new task most likely goes in: the one last added to on this device, if that was in the last few
    hours (a run of adds); for a day (day view's button), the thread with the most unfinished tasks around it (a week
    either way, nearer ones counting more); otherwise the thread whose next unfinished task comes soonest (what's under
@@ -838,12 +852,12 @@ function mAddTask(tid, day) {
     <input class="ma-in ma-name" placeholder="Task name" spellcheck="true" enterkeyhint="done">
     <input class="ma-in ma-when" placeholder="Date (optional): fri, 11/26, +3" spellcheck="false" autocomplete="off" enterkeyhint="done">
     <div class="ma-hint"></div>
-    <div class="ma-btns"><button class="btn ma-no">Done</button><button class="btn primary ma-ok">Add</button></div></div>`;
+    <div class="ma-btns"><button class="btn ma-no">Cancel</button><button class="btn primary ma-ok">Add</button></div></div>`;
   const name = $('.ma-name', card), when = $('.ma-when', card), hint = $('.ma-hint', card), list = $('.mp-list', card);
   if (day) when.value = fmtShort(day);
   let added = null;
   const date = () => parseDateText(when.value);   // '' = none, null = can't read it
-  const check = () => { const d = date(); hint.classList.toggle('bad', d === null); hint.textContent = d === null ? 'try td, tm, Nov 26, etc.' : added ? `Added “${added}”` : d ? dayLabel(d) : ''; return d; };
+  const check = () => { const d = date(); hint.classList.toggle('bad', d === null); hint.textContent = d === null ? 'try td, tm, Nov 26, etc.' : d ? dayLabel(d) : ''; return d; };
   // the thread: picked (the form, its name typed into straight away) or being picked (the list, the current one marked)
   const pick = id => {
     const f = findThread(id); if (!f) return;
@@ -863,10 +877,10 @@ function mAddTask(tid, day) {
     try { localStorage.setItem(M_LASTADD, JSON.stringify({ tid, at: Date.now() })); } catch (e) {}
     ui.collapsed[tid] = false; ui.collapsed[f.p.id] = false; saveUI();
     if (d) addDayTasks(tid, [v], null, d); else { addTasks(tid, [v], null); addOpen = focusAdd = null; }
-    added = v; name.value = ''; check(); name.focus();
+    added = v; close();
   };
   const close = () => { box.classList.remove('on'); name.blur(); when.blur(); if (added) mUndo(`Added “${added}”`); };
-  when.oninput = () => { added = null; check(); };
+  when.oninput = () => check();
   name.onkeydown = when.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } else if (e.key === 'Escape') close(); };
   // (leaving the list without picking, by Cancel or a tap beside the box: back to the name, the thread as it was)
   card.onclick = e => {
@@ -1045,7 +1059,7 @@ function mTreeDrop(s, cancelled) {
 // calendar: a copy of the chip follows the finger; the chips of what moves with it dim where they are
 function mCalLift(s) {
   const el = s.el, id = el.dataset.id || el.dataset.kid;
-  drag = el.dataset.fid ? { kind: 'task', id, from: 'fail', fid: el.dataset.fid } : { kind: 'task', id, from: 'cal' };
+  drag = el.dataset.fid ? { kind: 'task', id, from: 'fail', fid: el.dataset.fid } : { kind: 'task', id, from: 'cal', ...(el.dataset.oc ? { oc: el.dataset.oc } : {}) };   // (oc: a multi-day task's day)
   drag.ch = el.offsetHeight;
   s.cal = true; mCalGhost(s);
   document.body.classList.add('m-lifting', drag.from === 'fail' ? 'm-nodropoff' : 'm-dropoff');
@@ -1058,7 +1072,7 @@ function mCalGhost(s) {
   s.ghost = up.cloneNode(true); s.ghost.classList.add('m-ghost'); if (s.split) s.ghost.classList.add('m-split');
   Object.assign(s.ghost.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });   // (the size it had)
   document.body.appendChild(s.ghost);
-  dragSrc = drag.from === 'fail' ? [el] : movingIds(drag.id, s.split).flatMap(k => $$(`#grid .chip[data-id="${k}"]`));
+  dragSrc = drag.from === 'fail' || drag.oc ? [el] : movingIds(drag.id, s.split).flatMap(k => $$(`#grid .chip[data-id="${k}"]`));
   dragSrc.forEach(x => x.classList.add('dragsrc'));
 }
 function mCalDrag(s) {
@@ -1085,11 +1099,11 @@ function mCalDrop(s, cancelled) {
   s.ghost.remove(); dragSrc.forEach(x => x.classList.remove('dragsrc')); dragSrc = [];
   document.body.classList.remove('m-lifting', 'm-dropoff', 'm-nodropoff'); $('#mDropOff').classList.remove('over');
   $$('#grid .day.over').forEach(x => x.classList.remove('over'));
-  const id = drag && drag.id;
+  const id = drag && drag.id, oc = drag && drag.oc;
   if (cancelled || !s.moved || !drag) { drag = null; calGap.hide(); return; }
-  if (s.off) { drag = null; calGap.hide(); moveTask(id, null, !!s.split); mUndo('Unscheduled'); return; }
+  if (s.off) { drag = null; calGap.hide(); moveTask(id, null, !!s.split, oc); mUndo(oc ? 'Day removed' : 'Unscheduled'); return; }
   if (!s.day) { drag = null; calGap.hide(); return; }
-  const was = (findTask(id) || { task: {} }).task.date, date = s.day.dataset.date;
+  const was = (taskView(id, oc) || {}).date, date = s.day.dataset.date;
   calDropOn(s.day, !!s.split);
   if (was !== date) { if (navigator.vibrate) navigator.vibrate(8); mUndo(`Moved to ${fmtShort(date)}`); }
 }
@@ -1118,10 +1132,9 @@ function mCfDrop(s, cancelled) {
 // day view: the desktop's drag (dv), started here and fed these touches as pointer positions
 const mDvE = s => ({ clientX: s.x, clientY: s.y, target: document.elementFromPoint(s.x, s.y) || document.body, altKey: !!s.split });   // (peeled off: as Option)
 function mDvLift(s) {
-  const el = s.el, blk = el.classList.contains('dv-blk'), f = findTask(el.dataset.id); if (!f) { mLp = null; return; }
+  const el = s.el, blk = el.classList.contains('dv-blk'), d = dvStart(el, blk ? 'move' : 'place', s.x0, s.y0); if (!d) { mLp = null; return; }
   closeTimePop(true);
-  const p = planOf(f.task);
-  dv = { id: f.task.id, date: f.task.date, title: f.task.title, color: colorOf(f.t), mode: blk ? 'move' : 'place', el, x0: s.x0, y0: s.y0, started: false, p0: p ? { ...p } : null, res: null };
+  dv = d;
   if (blk) dv.offY = s.y0 - el.getBoundingClientRect().top;
   el.classList.add('m-lifted');
   s.gen = stateGen;
@@ -1147,7 +1160,8 @@ function mLinkRow(f) {
 // its title bar: which task (and where it sits), as a block in the task's color, like its chip (done: as a done chip);
 // it's also where the menu is swiped down from
 const mTaskHead = (k, color, sub) => `<div class="m-mh m-mhk${k.done ? ' done' : ''}" style="--c:${esc(color)}"><div class="m-mh-t"><b>${esc(k.title)}</b><span>${esc(sub)}</span></div></div>`;
-function mMenuHead(f) { return mTaskHead(f.task, colorOf(f.t), [f.t.name, f.task.date ? fmtShort(f.task.date) : 'no date'].join(' · ')); }
+// (k: the task as it is on the day the menu was opened on, a multi-day task's: occView)
+function mMenuHead(f, k = f.task) { return mTaskHead(k, colorOf(f.t), [f.t.name, k.date ? fmtShort(k.date) + (f.task.multi && f.task.occ.length > 1 ? ` · day ${f.task.occ.findIndex(o => o.date === k.date) + 1} of ${f.task.occ.length}` : '') : 'no date'].join(' · ')); }
 // the same for a thread or project (no color: no dot)
 const mMenuHeadOf = (title, sub, color) => `<div class="m-mh" ${color ? `style="--c:${esc(color)}"` : ''}>${color ? '<span class="m-mh-d"></span>' : ''}<div class="m-mh-t"><b>${esc(title)}</b><span>${esc(sub)}</span></div></div>`;
 /* While a menu is open, a tap anywhere outside it only closes it: nothing under the tap reacts. A tap on another task
@@ -1179,7 +1193,7 @@ function mMenuBack(id, kind = 'k') {
   setTimeout(() => {   // (after the change the box made, and its redraw)
     if (!MOBILE || menu.style.display !== 'block' || menu.dataset[kind === 'c' ? 'cid' : 'kid'] !== id || mPopOpen()) return;
     if (kind === 'c') { if (confs().some(c => c.id === id)) openConflictMenu(id); else closeMenu(); return; }
-    if (findTask(id)) openTaskMenu(id, null, { x: 0, y: 0 }, menuTask && menuTask.isConnected ? menuTask : null); else closeMenu();
+    if (findTask(id)) openTaskMenu(id, null, { x: 0, y: 0 }, menuTask && menuTask.isConnected ? menuTask : null, menu.dataset.oc); else closeMenu();
   }, 0);
 }
 /* ---------- conflicts: tap for a menu (a tap on one on the calendar, in day view or in the drawer) ---------- */

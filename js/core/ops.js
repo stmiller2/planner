@@ -30,10 +30,73 @@ function applyMove(t, i, newDate, split) {
     k += re - ti + 1;
   }
 }
-function moveTask(id, newDate, split = false) {
+// oc: one day of a multi-day task (moveOcc)
+function moveTask(id, newDate, split = false, oc = null) {
+  if (oc) return moveOcc(id, oc, newDate);
   const f = findTask(id); if (!f) return;
   if (newDate === f.task.date) return;
   mutate(() => applyMove(f.t, f.i, newDate, split));
+}
+/* ---------- multi-day tasks (see occView, core/model.js) ---------- */
+// the task's "Multi-day" switch. On: its date (and day-view slot) becomes its first day; its links are cut. Off: it
+// keeps its first day only (done if every day was)
+function setMulti(id, on) {
+  const f = findTask(id); if (!f || !!f.task.multi === !!on) return;
+  mutate(() => {
+    const k = f.task;
+    if (on) {
+      const p = planOf(k);
+      k.multi = true; k.occ = k.date ? [{ id: uid(), date: k.date, done: !!k.done, ...(p ? { start: p.start, dur: p.dur } : {}) }] : [];
+      delete k.plan;
+    } else {
+      const o = k.occ[0];
+      if (o && o.dur) k.plan = { date: o.date, start: o.start, dur: o.dur };
+      delete k.multi; delete k.occ;
+    }
+  });
+}
+// a drop from the sidebar onto a day: one more day (none if it's on that day already)
+function addOcc(id, date) {
+  const f = findTask(id); if (!f || !f.task.multi || !date || f.task.occ.some(o => o.date === date)) return false;
+  return mutate(() => { f.task.occ.push({ id: uid(), date, done: false }); occDerive(f.task); });
+}
+// one of its days to another date, keeping its time (null: that day comes off; onto another of its days: the two
+// become one, done if either was)
+function moveOcc(id, oc, date) {
+  const f = findTask(id), o = f && occOf(f.task, oc); if (!o || o.date === date) return false;
+  return mutate(() => {
+    const k = f.task, other = date && k.occ.find(x => x.date === date && x !== o);
+    if (!date || other) { k.occ = k.occ.filter(x => x !== o); if (other && o.done) other.done = true; }
+    else o.date = date;
+    occDerive(k);
+  });
+}
+function setOccDone(id, oc, done) {
+  const f = findTask(id), o = f && occOf(f.task, oc); if (!o) return false;
+  return mutate(() => { o.done = !!done; occDerive(f.task); });
+}
+// a day's slot in day view: plan = { start, dur } (null: off the timeline); date: on that date instead (moveOcc's rules)
+function setOccPlan(id, oc, plan, date) {
+  const f = findTask(id), o = f && occOf(f.task, oc); if (!o) return false;
+  return mutate(() => {
+    const k = f.task, other = date && date !== o.date && k.occ.find(x => x.date === date);
+    const at = other || o;
+    if (other) { k.occ = k.occ.filter(x => x !== o); if (o.done) other.done = true; }
+    else if (date) o.date = date;
+    if (plan) { at.start = plan.start; at.dur = plan.dur; } else { delete at.start; delete at.dur; }
+    occDerive(k);
+  });
+}
+// done / not done: the task (every day of a multi-day one), or with oc that one day
+function setDone(id, done, oc = null) {
+  if (oc) return setOccDone(id, oc, done);
+  const f = findTask(id); if (f) mutate(() => { f.task.done = !!done; });
+}
+// a task's slot in day view (null: off the timeline), or with oc one of its days'
+function setPlan(id, plan, oc = null) {
+  if (oc) return setOccPlan(id, oc, plan);
+  const f = findTask(id); if (!f) return;
+  mutate(() => { if (plan) f.task.plan = { date: f.task.date, start: plan.start, dur: plan.dur }; else delete f.task.plan; });
 }
 // a thread's "Ordered tasks" switch (off = unordered: no order warnings, moving a task doesn't shift the others)
 function setThreadOrdered(id, on) {
@@ -302,7 +365,7 @@ function relinkUndated(relink) {
   });
 }
 function failTasks(ids) {
-  const fs = inOrder(ids).map(findTask).filter(f => f.task.date); if (!fs.length) return null;
+  const fs = inOrder(ids).map(findTask).filter(f => f.task.date && !f.task.multi); if (!fs.length) return null;   // (multi-day tasks can't fail)
   const chosen = new Set(fs.map(f => f.task.id)), relink = [];
   mutate(() => failInto(fs, relink), true);
   // the last failed task in each thread, and what comes after it there
@@ -317,7 +380,7 @@ function failTasks(ids) {
 }
 // follow-ups: mark the later done tasks failed too (one undo step) ...
 function failLater(ids, relink = []) {
-  const fs = inOrder(ids).map(findTask).filter(f => f.task.date); if (!fs.length) return false;
+  const fs = inOrder(ids).map(findTask).filter(f => f.task.date && !f.task.multi); if (!fs.length) return false;
   return mutate(() => { failInto(fs, relink); relinkUndated(relink); }, true);
 }
 // ... and unschedule the later not-done ones (each on its own: links to tasks keeping their dates are cut)
@@ -384,6 +447,51 @@ function moveManyTo(ids, single, spot) {
     writeLayout(g.t, L);
     moving.forEach((f, j) => { f.task.linkToPrev = keep[j]; });
   });
+}
+
+/* ---------- duplicating ----------
+   A copy goes right after the original (a task: after its linked chain). It's a fresh start: the same names, notes and
+   structure (sub-threads where they sat, links between its tasks, Ordered tasks, Multi-day), with nothing dated or
+   done and no failed attempts. A copied thread or project is named "… (copy)"; a top-level thread gets a color of its
+   own. Each returns the copy's id. */
+function copyTask(k, keepLink) {
+  const c = { id: uid(), title: k.title, date: null, done: false, linkToPrev: keepLink ? k.linkToPrev || null : null };
+  if (k.notes) c.notes = k.notes;
+  if (k.multi) { c.multi = true; c.occ = []; }
+  return c;
+}
+function copyThread(t) {
+  const ids = new Map(), c = { id: uid(), name: t.name, color: t.color || null, tasks: t.tasks.map(k => { const n = copyTask(k, true); ids.set(k.id, n.id); return n; }), threads: [] };
+  if (t.unordered) c.unordered = true;
+  c.threads = t.threads.map(s => ({ ...copyThread(s), afterTask: s.afterTask ? ids.get(s.afterTask) || null : null }));
+  return c;
+}
+function dupTask(id) {
+  const f = findTask(id); if (!f) return null;
+  const c = copyTask(f.task);
+  mutate(() => {
+    const L = layout(f.t), end = f.t.tasks[runOf(f.t, f.i)[1]];
+    L.splice(L.findIndex(x => x.obj === end) + 1, 0, { kind: 'task', obj: c });
+    writeLayout(f.t, L);
+  });
+  return c.id;
+}
+function dupThread(id) {
+  const f = findThread(id); if (!f) return null;
+  const c = copyThread(f.t); c.name += ' (copy)';
+  if (!f.parent) c.color = nextColor();
+  mutate(() => {
+    if (f.parent) { const L = layout(f.parent); L.splice(L.findIndex(x => x.obj === f.t) + 1, 0, { kind: 'sub', obj: c }); writeLayout(f.parent, L); }
+    else f.p.threads.splice(f.p.threads.indexOf(f.t) + 1, 0, c);
+  });
+  return c.id;
+}
+function dupProject(id) {
+  const p = state.projects.find(x => x.id === id); if (!p) return null;
+  const c = { id: uid(), name: p.name + ' (copy)', threads: p.threads.map(copyThread) };
+  if (p.unordered) c.unordered = true;
+  mutate(() => state.projects.splice(state.projects.indexOf(p) + 1, 0, c));
+  return c.id;
 }
 
 function delProject(id) {

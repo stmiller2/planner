@@ -27,6 +27,7 @@ const ICON = {
   day: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   timeline: svg('<path d="M4 4v16"/><path d="M8 7h7"/><path d="M11 12h9"/><path d="M8 17h5"/>'),
   archive: svg('<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>'),
+  copy: svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
   notes: svg('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/>'),
   download: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>'),
   upload: svg('<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>'),
@@ -128,8 +129,12 @@ document.addEventListener('pointerdown', e => {
   if (inp && e.target !== inp && !e.target.closest('.dclr')) inp.blur();
 }, true);
 // fresh: it was just added (addProject / addThread / addSubThread); on mobile, cancelling its name takes it away again
+// fresh: just added (addProject / addThread / addSubThread). A new project is scrolled into view in the sidebar (on
+// mobile, the drawer's tree), which can be long
 function startRename(kind, id, el, fresh) {
   el = el || $(`[data-act="rename-${kind}"][data-id="${id}"]`);
+  const sec = fresh && kind === 'p' && $(`#tree section.proj[data-pid="${id}"], #tree .mt-node[data-mt="${id}"]`);
+  if (sec) sec.scrollIntoView({ block: MOBILE ? 'center' : 'nearest', behavior: MOTION() ? 'smooth' : 'auto' });   // (mobile: clear of the Add task button over the drawer's foot)
   if (!el) { if (MOBILE && ['k', 't', 'p'].includes(kind)) mRenameAny(kind, id, fresh); return; }   // (mobile's tree has no names to type over: a box instead)
   let cur, commit;
   if (kind === 'p') { const p = state.projects.find(x => x.id === id); cur = p.name; commit = v => mutate(() => p.name = v); }
@@ -140,7 +145,7 @@ function startRename(kind, id, el, fresh) {
   const inp = document.createElement('input'); inp.className = 'inl'; inp.value = cur;
   el.replaceChildren(inp); el.style.overflow = 'visible'; el.classList.add('editing');
   const row = el.closest('[draggable]'); if (row) row.draggable = false;
-  inp.focus(); inp.select();
+  inp.focus({ preventScroll: !!sec }); inp.select();
   inlineBox(inp, save => { const v = inp.value.trim(); if (save && v && v !== cur) commit(v); else render(); });
 }
 

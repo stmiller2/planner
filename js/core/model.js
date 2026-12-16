@@ -2,8 +2,9 @@
 /* The planner's data and its rules (no DOM).
    state = { version, title?, projects: [{ id, name, threads, unordered? }], archive: [...], conflicts: [...] }
      thread = { id, name, color (null = shade of its parent's), tasks: [...], threads: [sub-threads], afterTask, unordered? }
-     task   = { id, title, date (YYYY-MM-DD or null), done, linkToPrev (null | 'sameDay' | 'nextDay'), plan?, notes?, fails? }
+     task   = { id, title, date (YYYY-MM-DD or null), done, linkToPrev (null | 'sameDay' | 'nextDay'), plan?, notes?, fails?, multi?, occ? }
        fails = earlier failed attempts [{ id, date, start?, dur?, done?, prev?, next?, joined? }]: drawn where they happened (see failTasks)
+       multi / occ = a multi-day task and its days [{ id, date, done, start?, dur? }] (see syncMulti)
    Every change goes through mutate(), which normalizes, records undo, re-renders, saves and raises warnings. */
 
 // link types a task can have to the task before it (the "+1d" kind adds a day; see offsets())
@@ -50,6 +51,17 @@ function migFails(a) {
     return o;
   }).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 }
+// a multi-day task's days: [{ id, date, done, start?, dur? }] (start / dur: its day-view slot that day), by date, one a day
+function migOcc(a) {
+  const out = [];
+  (Array.isArray(a) ? a : []).filter(x => x && /^\d{4}-\d{2}-\d{2}$/.test(x.date || '')).forEach(x => {
+    if (out.some(o => o.date === x.date)) return;
+    const o = { id: x.id || uid(), date: x.date, done: x.done === true };
+    if (Number.isFinite(x.start) && Number.isFinite(x.dur) && x.dur > 0) { o.start = x.start; o.dur = x.dur; }
+    out.push(o);
+  });
+  return out.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+}
 function migThread(t, top, counter) {
   const T = { ...t, id: t.id || uid(), name: String(t.name ?? 'Thread'),
     color: /^#[0-9a-f]{6}$/i.test(t.color || '') ? t.color : (top ? PALETTE[counter.n % PALETTE.length] : null), tasks: [], threads: [] };
@@ -61,6 +73,7 @@ function migThread(t, top, counter) {
     if (typeof K.notes !== 'string' || !K.notes.trim()) delete K.notes;   // notes: free text (see setTaskNotes)
     delete K.seq;   // seq: briefly recorded by an earlier version (when it was put on its day), no longer used
     const fl = migFails(k.fails); if (fl.length) K.fails = fl; else delete K.fails;   // fails: earlier failed attempts (see failTasks)
+    if (K.multi === true) K.occ = migOcc(k.occ); else { delete K.multi; delete K.occ; }   // multi / occ: a multi-day task's days (see syncMulti)
     delete K.sameDayAsPrev; delete K.doneOn;   // doneOn: briefly recorded by an earlier version, no longer used
     T.tasks.push(K);
   }
@@ -119,7 +132,9 @@ const index = memo(() => {
     if (!byThread.has(t.id)) byThread.set(t.id, x);
     t.tasks.forEach((k, i) => {
       if (!byTask.has(k.id)) byTask.set(k.id, [x, i]);
-      if (k.date) { if (!byDate.has(k.date)) byDate.set(k.date, []); byDate.get(k.date).push({ ...x, k, i, n: n++ }); }
+      const put = (d, kk) => { if (!byDate.has(d)) byDate.set(d, []); byDate.get(d).push({ ...x, k: kk, i, n: n++ }); };
+      if (k.multi) (k.occ || []).forEach(o => put(o.date, occView(k, o)));   // (a multi-day task: each of its days)
+      else if (k.date) put(k.date, k);
       (k.fails || []).forEach((fl, a) => {
         const e = { ...x, k, i, fl, a, n: n++ };   // a: which attempt this was - 1
         if (!failDate.has(fl.date)) failDate.set(fl.date, []); failDate.get(fl.date).push(e);
@@ -137,6 +152,38 @@ const allThreads = () => index().threads;
 // them as loose dots instead of a line.
 const isLoose = (p, t) => !!(t.unordered || (p && p.unordered));
 function findTask(id) { const f = index().byTask.get(id); return f ? { ...f[0], i: f[1], task: f[0].t.tasks[f[1]] } : null; }
+/* Multi-day tasks (task.multi): one task in the sidebar, on several days. Its days are task.occ = [{ id, date, done,
+   start?, dur? }], by date, one a day; each is drawn as the task (calendar chip, day-view item / block, Timeline dot)
+   with data-oc = that day's id, and is done, moved, timed or taken off on its own (setOccDone, moveOcc, setOccPlan;
+   addOcc: a drop from the sidebar adds a day). task.date is its first day and task.done whether every day is done
+   (occDerive). It has no links (normalize cuts them) and can't be marked failed.
+   occView: a day as the task looks on it (date, done and plan that day's; oc = its id): what dayTasks lists for it, so
+   views that read k.date / k.done / planOf(k) need nothing else. Changes go to the task (findTask), never the view. */
+const occView = (k, o) => ({ ...k, date: o.date, done: o.done, plan: o.dur ? { date: o.date, start: o.start, dur: o.dur } : undefined, oc: o.id });
+const occOf = (k, oc) => (k.multi && oc && (k.occ || []).find(o => o.id === oc)) || null;
+// task id as shown on its day oc (a multi-day task's day, as occView), else the task itself; null: no such task
+function taskView(id, oc) { const f = findTask(id); if (!f) return null; const o = occOf(f.task, oc); return o ? occView(f.task, o) : f.task; }
+// (after changing a multi-day task's days) their order, and the task's date and done from them
+function occDerive(k) {
+  k.occ.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  k.date = k.occ.length ? k.occ[0].date : null;
+  if (k.occ.length) k.done = k.occ.every(o => o.done);
+}
+/* A multi-day task changed by code that only knows task.date / task.done (moving or unscheduling the task, later tasks
+   shifting, its sidebar checkbox, a selection's date): its days follow. Every day moves by as much as its first day
+   did; unscheduled, it has no days left; dated with none, that's its one day. Ticked or unticked, every day is. */
+function syncMulti(k) {
+  k.occ = migOcc(k.occ);
+  const first = k.occ.length ? k.occ[0].date : null;
+  if (k.date !== first) {
+    if (!k.date) k.occ = [];
+    else if (!first) k.occ = [{ id: uid(), date: k.date, done: !!k.done }];
+    else { const dd = diffDays(k.date, first); k.occ.forEach(o => { o.date = addDays(o.date, dd); }); }
+  }
+  if (k.occ.length && k.done !== k.occ.every(o => o.done)) k.occ.forEach(o => { o.done = !!k.done; });
+  occDerive(k);
+  delete k.plan; k.linkToPrev = null;
+}
 function findThread(id) { return index().byThread.get(id) || null; }
 // the tasks dated d, as { ...thread entry, k (task), i (its number - 1) }, in sidebar order
 const dayTasks = d => (index().byDate.get(d) || []).slice();
@@ -221,6 +268,7 @@ function normalize(t) {
   const ts = t.tasks;
   ts.forEach(k => { if (!(k.linkToPrev in LINKS)) k.linkToPrev = null; });
   if (ts.length) ts[0].linkToPrev = null;
+  ts.forEach((k, i) => { if (k.multi) { k.linkToPrev = null; if (ts[i + 1]) ts[i + 1].linkToPrev = null; } });   // (a multi-day task stands alone)
   let i = 0;
   while (i < ts.length) {
     const [s, e] = runOf(t, i);
@@ -232,6 +280,7 @@ function normalize(t) {
     }
     i = e + 1;
   }
+  ts.forEach(k => { if (k.multi) syncMulti(k); });
   // sub-thread anchors: must point at an existing task and never sit inside a linked chain
   t.threads.forEach(s => {
     if (!s.afterTask) { s.afterTask = null; return; }
@@ -326,7 +375,7 @@ function packLines(list) {
 }
 function conflictHits() {
   const out = [], cs = confs().filter(c => c.start); if (!cs.length) return out;
-  for (const { p, t, path } of allThreads()) for (const k of t.tasks) {
+  for (const { p, t, path } of allThreads()) for (const k0 of t.tasks) for (const k of k0.multi ? (k0.occ || []).map(o => occView(k0, o)) : [k0]) {
     if (k.done || !k.date) continue;
     for (const c of cs) if (c.start <= k.date && k.date <= c.end) out.push({ kind: 'cf', key: k.id + '@' + c.id + '@' + k.date, p, path, task: k, c });
   }
@@ -367,7 +416,7 @@ const planOf = k => (k.plan && k.plan.date === k.date && Number.isFinite(k.plan.
    having none (marking it failed moved its slot to the attempt), its latest failed attempt's. */
 function keepTimes(dated) {
   allThreads().forEach(x => x.t.tasks.forEach(k => {
-    const b = dated.get(k); if (!b || !k.date || k.date === b[0] || planOf(k)) return;
+    const b = dated.get(k); if (!b || k.multi || !k.date || k.date === b[0] || planOf(k)) return;   // (a multi-day task's days keep their own times)
     if (b[0] ? b[1] && k.plan && k.plan.date === b[0] : k.plan) k.plan = { ...k.plan, date: k.date };
     else if (!b[0] && !k.plan && k.fails) { const fl = k.fails[k.fails.length - 1]; if (fl.dur) k.plan = { date: k.date, start: fl.start, dur: fl.dur }; }
   }));

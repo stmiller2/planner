@@ -11,7 +11,7 @@ function dvSeam(e) {
     const r = it.getBoundingClientRect(), grp = it.closest('.dv-grp');
     const at = grp.querySelector('.dv-item[data-id]') === it && e.clientY >= r.top - 6 && e.clientY <= r.top + 4 ? { before: true, y: r.top - 2 }
       : e.clientY >= r.bottom - 5 && e.clientY <= r.bottom + 5 ? { y: r.bottom + 2 } : null;
-    if (at) return { id: it.dataset.id, tid: grp.dataset.tid, day: (findTask(it.dataset.id) || {}).task?.date || ui.dayView, x: r.left, right, ...at };
+    if (at) return { id: it.dataset.id, tid: grp.dataset.tid, day: (taskView(it.dataset.id, it.dataset.oc) || {}).date || ui.dayView, x: r.left, right, ...at };
   }
   return null;
 }
@@ -67,13 +67,15 @@ $('#dayview').addEventListener('mouseleave', hideTip);
 /* single click on a timeline block or a list item: a small popover to type exact start / end times.
    Typed times aren't snapped. Start and end are set independently (left empty, the end keeps the current length, or an hour).
    Enter (or clicking away) saves, Esc cancels, ↑ / ↓ step by the snap interval (⇧ for an hour). */
+// (oc: one day of a multi-day task, whose own time it is: tpop.oc, setPlan)
 let tpop = null, tpopTimer = null, dvNoClick = 0;
 const tpEl = $('#tpop');
-function openTimePop(id, x, y) {
-  const f = findTask(id); if (!f || !f.task.date) return;
+const tpTask = () => tpop && taskView(tpop.id, tpop.oc);   // the task as it is on that day
+function openTimePop(id, x, y, oc = null) {
+  const f = findTask(id), k = taskView(id, oc); if (!f || !k.date) return;
   hideTip(); closeTimePop(true);
-  const p = planOf(f.task);
-  tpop = { id, scroll: [($('#dayview .dv-scroll') || {}).scrollTop, ($('#dayview .dv-list') || {}).scrollTop], dur: p ? p.dur : DEFAULT_DUR };
+  const p = planOf(k);
+  tpop = { id, oc, scroll: [($('#dayview .dv-scroll') || {}).scrollTop, ($('#dayview .dv-list') || {}).scrollTop], dur: p ? p.dur : DEFAULT_DUR };
   tpEl.style.setProperty('--c', colorOf(f.t));
   // (mobile: a number pad, and taps for the quarter hours and am / pm above the fields: mTpBtns)
   const pad = MOBILE ? ' inputmode="numeric"' : '';
@@ -92,7 +94,7 @@ function openTimePop(id, x, y) {
 }
 // put the task's current times in the fields (blank for a task that isn't on the timeline yet)
 function fillTimePop() {
-  const f = findTask(tpop.id), p = planOf(f.task);
+  const p = planOf(tpTask());
   tpEl.querySelector('.tp-s').value = p ? fmtTime(p.start) : '';
   tpEl.querySelector('.tp-e').value = p ? fmtEnd(p.start + p.dur) : '';
   if (p) tpop.dur = p.dur;
@@ -100,7 +102,7 @@ function fillTimePop() {
 }
 // read both fields: { start, end } if they make a valid slot, otherwise null (and mark what's wrong)
 function checkTimePop() {
-  const f = findTask(tpop.id), p = f && planOf(f.task);
+  const k = tpTask(), p = k && planOf(k);
   const si = tpEl.querySelector('.tp-s'), ei = tpEl.querySelector('.tp-e'), d = tpEl.querySelector('.tp-d');
   const s = parseTime(si.value, p ? p.start : 9 * 60, false), e = parseTime(ei.value, s ?? (p ? p.start + p.dur : 10 * 60), true);
   si.classList.toggle('bad', Number.isNaN(s)); ei.classList.toggle('bad', Number.isNaN(e) || (s != null && e != null && e <= s));
@@ -115,11 +117,11 @@ function checkTimePop() {
 function commitTimePop() {
   if (!tpop) return;
   const r = checkTimePop(); if (!r) return;
-  const f = findTask(tpop.id); if (!f) return;
-  const p = planOf(f.task);
+  const k = tpTask(); if (!k) return;
+  const p = planOf(k);
   if (p && p.start === r.start && p.dur === r.end - r.start) return;
   tpop.dur = r.end - r.start;
-  mutate(() => { f.task.plan = { date: f.task.date, start: r.start, dur: r.end - r.start }; });
+  setPlan(tpop.id, { start: r.start, dur: r.end - r.start }, tpop.oc);
 }
 function closeTimePop(save) {
   clearTimeout(tpopTimer);
@@ -132,18 +134,18 @@ function closeTimePop(save) {
 // after a re-render: drop the popover if its task left the view, otherwise refresh it (unless it's being typed in)
 function syncTimePop() {
   if (!tpop) return;
-  const f = findTask(tpop.id);
-  if (!f || !ui.dayView || !dvDays().includes(f.task.date)) return closeTimePop(false);
+  const k = tpTask();
+  if (!k || !ui.dayView || !dvDays().includes(k.date)) return closeTimePop(false);
   if (!tpEl.contains(document.activeElement)) fillTimePop();
 }
 $('#dayview').addEventListener('click', e => {
   if (MOBILE || e.detail !== 1 || Date.now() - dvNoClick < 300 || e.target.closest('input, button, .inl')) return;
   const el = e.target.closest('.dv-blk[data-id], .dv-item[data-id]'); if (!el) return;
-  const id = el.dataset.id, x = e.clientX, y = e.clientY;
+  const id = el.dataset.id, oc = el.dataset.oc || null, x = e.clientX, y = e.clientY;
   clearTimeout(tpopTimer);
   // only the title can be double-clicked (to rename), so only a click there waits to see if a second one follows
-  if (e.target.closest('.tt')) tpopTimer = setTimeout(() => openTimePop(id, x, y), 250);
-  else openTimePop(id, x, y);
+  if (e.target.closest('.tt')) tpopTimer = setTimeout(() => openTimePop(id, x, y, oc), 250);
+  else openTimePop(id, x, y, oc);
 });
 tpEl.addEventListener('input', () => checkTimePop());   // start and end are independent: neither moves the other
 tpEl.addEventListener('keydown', e => {
@@ -153,7 +155,7 @@ tpEl.addEventListener('keydown', e => {
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     const inp = e.target.closest('input'); if (!inp) return;
     e.preventDefault();
-    const isEnd = inp.classList.contains('tp-e'), f = findTask(tpop.id), p = planOf(f.task);
+    const isEnd = inp.classList.contains('tp-e'), p = planOf(tpTask());
     const cur = parseTime(inp.value, p ? (isEnd ? p.start + p.dur : p.start) : 9 * 60, isEnd);
     const base = Number.isFinite(cur) ? cur : (isEnd ? (p ? p.start + p.dur : 10 * 60) : (p ? p.start : 9 * 60));
     const step = (e.shiftKey ? 60 : ui.snap) * (e.key === 'ArrowUp' ? 1 : -1);
@@ -165,7 +167,7 @@ tpEl.addEventListener('keydown', e => {
 tpEl.addEventListener('change', () => commitTimePop());   // leaving a field saves it
 tpEl.addEventListener('click', e => {
   if (e.target.closest('.tp-x')) return closeTimePop(true);
-  if (e.target.closest('.tp-clear')) { const f = findTask(tpop.id); closeTimePop(false); if (f) mutate(() => { delete f.task.plan; }); }
+  if (e.target.closest('.tp-clear')) { const { id, oc } = tpop; closeTimePop(false); setPlan(id, null, oc); }
 });
 // Clicking anywhere else closes it (saving what's typed), and that click does nothing else: it doesn't open
 // another block's box, start a drag, tick a checkbox or press a button. Scrolling the timeline or list noticeably
@@ -215,15 +217,20 @@ $('#dayview').addEventListener('pointerdown', e => {
   hideTip();
   const blk = e.target.closest('.dv-blk[data-id]'), item = e.target.closest('.dv-item[data-id]');
   if (!blk && !item) return;
-  const f = findTask((blk || item).dataset.id); if (!f) return;
-  const p = planOf(f.task);
-  const mode = blk ? (e.target.classList.contains('t') ? 'top' : e.target.classList.contains('b') ? 'bottom' : 'move') : 'place';
-  dv = { id: f.task.id, date: f.task.date, title: f.task.title, color: colorOf(f.t), mode, el: blk || item, x0: e.clientX, y0: e.clientY, started: false, p0: p ? { ...p } : null, res: null };
+  dv = dvStart(blk || item, blk ? (e.target.classList.contains('t') ? 'top' : e.target.classList.contains('b') ? 'bottom' : 'move') : 'place', e.clientX, e.clientY);
+  if (!dv) return;
   if (blk) dv.offY = e.clientY - blk.getBoundingClientRect().top;
   e.preventDefault();
   window.addEventListener('pointermove', dvMove);
   window.addEventListener('pointerup', dvUp, { once: true });
 });
+// what a drag of a block or list item (el) starts with (also mobile's long press: mDvLift). oc: a multi-day task's day,
+// which is what moves (key: its blocks / items, for flipTo)
+function dvStart(el, mode, x0, y0) {
+  const f = findTask(el.dataset.id); if (!f) return null;
+  const oc = el.dataset.oc || null, k = taskView(f.task.id, oc), p = planOf(k);
+  return { id: f.task.id, oc, key: f.task.id + (oc ? ':' + oc : ''), date: k.date, title: f.task.title, color: colorOf(f.t), mode, el, x0, y0, started: false, p0: p ? { ...p } : null, res: null };
+}
 function dvCancel() { if (dv) dvUp(null, true); }
 // pressing or letting go of Option mid-drag (without moving) updates what would move, and the gap for it
 ['keydown', 'keyup'].forEach(t => window.addEventListener(t, e => {
@@ -422,15 +429,15 @@ function dvAutoScroll() {
 // After a drop, the blocks and list items slide from where they were shown to where they land (flipTo): the dropped
 // one from the ghost (or the gap in the list), the rest from where dvReflow had them.
 const DV_BLKS = '#dayview .dv-blk[data-id], #dayview .dv-blk[data-fid], #dayview .dv-item[data-id], #dayview .dv-item[data-fid]';
-const dvKey = el => (el.classList.contains('dv-blk') ? 'b:' : 'i:') + (el.dataset.id || 'f' + el.dataset.fid);
+const dvKey = el => (el.classList.contains('dv-blk') ? 'b:' : 'i:') + (el.dataset.id ? el.dataset.id + (el.dataset.oc ? ':' + el.dataset.oc : '') : 'f' + el.dataset.fid);
 function dvUp(e, cancel) {
   if (dvAuto) { cancelAnimationFrame(dvAuto); dvAuto = null; } dvLastE = null;
   if (dvRaf) { cancelAnimationFrame(dvRaf); dvRaf = null; }
   window.removeEventListener('pointermove', dvMove); window.removeEventListener('pointerup', dvUp);
   const d = dv; dv = null; if (d) clearTimeout(d.restT);
   const before = d && d.started ? snapRects(DV_BLKS, dvKey) : null;
-  if (before && dvGhost && d.res) before.set('b:' + d.id, dvGhost.getBoundingClientRect());
-  const gr = dvGap.el && dvGap.el.getBoundingClientRect(); if (before && gr && d.listTarget) before.set('i:' + d.id, gr);
+  if (before && dvGhost && d.res) before.set('b:' + d.key, dvGhost.getBoundingClientRect());
+  const gr = dvGap.el && dvGap.el.getBoundingClientRect(); if (before && gr && d.listTarget) before.set('i:' + d.key, gr);
   document.body.classList.remove('dv-dragging', 'dv-resizing');
   if (dvGhost) { dvGhost.remove(); dvGhost = null; }
   dvGap.hide();
@@ -443,9 +450,11 @@ function dvUp(e, cancel) {
   dvtip.style.display = 'none';
   const f = findTask(d.id); if (!f) return render();
   const settle = () => flipTo(DV_BLKS, dvKey, before, { size: true, ms: 220 });
-  if (d.mode === 'move' && d.overSide) { mutate(() => { delete f.task.plan; }); return settle(); }
+  if (d.mode === 'move' && d.overSide) { setPlan(d.id, null, d.oc); return settle(); }
   if (d.mode === 'place' && d.listTarget) { moveTasksTo(d.id, splitHeld(e), d.listTarget.spot); return settle(); }
   if (!d.res) { render(); return settle(); }
+  // a multi-day task's day: that day to the column it's dropped in, at that time (another of its days there: joined)
+  if (d.oc) { if (!setOccPlan(d.id, d.oc, { start: d.res.start, dur: d.res.dur }, d.target || d.date)) render(); return settle(); }
   const target = d.target || f.task.date;
   mutate(() => {
     // another day's column: move the task to that day, like dragging it on the calendar

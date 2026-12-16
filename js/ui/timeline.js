@@ -36,13 +36,16 @@ function basisPath(pts) {   // smooth B-spline through control points (stays bet
 
 // how wide a label is drawn (its text in the label's font, at its boldest, i.e. hovered, plus padding), so packing
 // leaves room for what's really there. kind: 'proj' (a project's name), 'lane' (a thread's), 'conf' (a conflict's)
+// 'mon' / 'yr': a month's name on the axis and the year after it (mobile: 'monM' / 'yrM', a size up; css .adm-mon)
 const admTW = (() => {
   const ctx = document.createElement('canvas').getContext('2d'), cache = new Map();
-  const spec = { proj: ['700 11px', 6, 260], lane: ['620 10px', 6, 220], conf: ['700 10px', 0, 220] };
+  const spec = { proj: ['700 11px', 6, 260], lane: ['620 10px', 6, 220], conf: ['700 10px', 0, 220],
+    mon: ['720 11.5px', 2, 400], yr: ['500 11.5px', 4, 400], monM: ['720 12.5px', 2, 400], yrM: ['500 12.5px', 4, 400] };
+  let fam = null;   // (the page's font, read once: reading it forces the page's styles to be worked out)
   return (text, kind) => {
     const k = kind + '|' + text; if (cache.has(k)) return cache.get(k);
     const [font, padX, max] = spec[kind];
-    ctx.font = `${font} ${getComputedStyle(document.body).fontFamily}`;
+    ctx.font = `${font} ${fam || (fam = getComputedStyle(document.body).fontFamily)}`;
     const w = Math.min(max, Math.ceil(ctx.measureText(text).width) + padX + 1); cache.set(k, w); return w;
   };
 })();
@@ -61,7 +64,7 @@ function renderAdmire() {
   const g = [pc[0] || 'var(--accent)', pc[1] || (pc[0] ? shade(pc[0], 2) : '#8e5bd6'), pc[2] || (pc[0] ? shade(pc[0], 1) : '#d0578f')];
   el.style.setProperty('--g1', g[0]); el.style.setProperty('--g2', g[1]); el.style.setProperty('--g3', g[2]);
   const top = `<div class="adm-top"><div class="adm-ctl"><label class="switch"><input type="checkbox" id="admPlan" ${ui.admPlanned ? 'checked' : ''}><span class="track"></span><span>Future tasks</span></label>
-    <div class="seg" id="admRange">${[['all', 'All time'], [12, '12 weeks'], [4, '4 weeks']].map(([v, l]) => `<button data-v="${v}" class="${String(admRange) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>`;
+    <div class="seg" id="admRange">${[['all', 'All time'], ...[12, 8, 4].map(n => [n, n + (MOBILE ? ' wk' : ' weeks')])].map(([v, l]) => `<button data-v="${v}" class="${String(admRange) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>`;
   const foot = D.undated ? `<p class="adm-foot"><span data-tip="undated">+${plural(D.undated, 'finished task')} without a date</span></p>` : '';
   if (!D.total && !D.planned && !D.failed) {
     el.innerHTML = `<div class="adm-wrap">${top}<div class="adm-empty">${D.everTotal ? 'No completed tasks in this range' : 'No completed tasks yet'}</div>${foot}</div>`;
@@ -82,6 +85,10 @@ function renderAdmire() {
   tl.style.setProperty('--side', LW + 'px'); tl.style.setProperty('--gap', GAP + 'px');
   const dotSize = n => Math.min(n > 1 ? 18 : 10, DW - 3);
   const panelHex = getComputedStyle(el).getPropertyValue('--panel').trim() || '#ffffff';   // one size for a single task, one for a day with several
+  // (mobile: the drawing comes in quicker, every row at once: the view opens scrolled to today, often a lower row;
+  // css/mobile.css shortens the animations to match)
+  const TS = MOBILE ? .45 : 1;
+  admW = el.offsetWidth;   // (with any scrollbar: one coming or going doesn't count as a resize)
   const today = todayISO(), pad = Math.min(DW / 2 - 1, 11);
   // the wave: one layer per thread (finished first, then planned on top), smoothed; scaled so its peak fills the lane
   const dayTot = d => { const c = D.days.get(d); return c ? c.done + c.plan : 0; };
@@ -94,13 +101,22 @@ function renderAdmire() {
   for (let r = 0; r < nRows; r++) {
     const r0 = addDays(D.R0, rowStart(r)), n = rowWeeks(r) * 7, rEnd = addDays(r0, n - 1), tw = n * DW;
     const ix = d => diffDays(d, r0), xc = i => (i + .5) * DW;
-    const rowDelay = anim ? Math.min(r, 3) * 0.22 : 0;
-    const dl = (i, base, spread) => anim ? (base + rowDelay + (i / Math.max(1, n)) * spread).toFixed(2) : 0;
-    // axis + background columns
+    const rowDelay = anim && !MOBILE ? Math.min(r, 3) * 0.22 : 0;
+    const dl = (i, base, spread) => anim ? ((base + rowDelay + (i / Math.max(1, n)) * spread) * TS).toFixed(2) : 0;
+    // axis + background columns. Months are named at the row's start (with the year) and on each 1st (January's with
+    // its year). A 1st just after the row's start would run into that first name: it then leaves its year to the
+    // next one, or, still too close, leaves its place to it altogether.
     let axis = '', cols = '';
+    const mons = [];
+    for (let i = 0; i < n; i++) { const dt = parseD(addDays(r0, i)); if (i === 0 || dt.getDate() === 1) mons.push({ i, dt, yr: i === 0 || dt.getMonth() === 0 }); }
+    if (mons.length > 1 && mons[0].i === 0) {
+      const monW = (m, yr) => admTW(MON[m.dt.getMonth()], MOBILE ? 'monM' : 'mon') + (yr ? admTW(String(m.dt.getFullYear()), MOBILE ? 'yrM' : 'yr') : 0);
+      const room = mons[1].i * DW - 6;
+      if (room < monW(mons[0], true)) { mons[1].yr = true; if (room < monW(mons[0], false)) mons.shift(); else mons[0].yr = false; }
+    }
+    mons.forEach(m => { axis += `<div class="adm-mon" style="left:${m.i * DW}px">${MON[m.dt.getMonth()]}${m.yr ? `<span>${m.dt.getFullYear()}</span>` : ''}</div>`; });
     for (let i = 0; i < n; i++) {
       const d = addDays(r0, i), dt = parseD(d), wd = dt.getDay(), we = wd === 0 || wd === 6;
-      if (i === 0 || dt.getDate() === 1) axis += `<div class="adm-mon" style="left:${i * DW}px">${MON[dt.getMonth()]}${i === 0 || dt.getMonth() === 0 ? `<span>${dt.getFullYear()}</span>` : ''}</div>`;
       axis += `<div class="adm-day ${we ? 'we' : ''} ${d === today ? 'today' : ''}" style="left:${i * DW}px;width:${DW}px">${DW >= 30 ? `<i>${DOW[wd][0]}</i>` : ''}${dt.getDate()}</div>`;
       if (we) cols += `<div class="we" style="left:${i * DW + 1}px;width:${DW - 2}px"></div>`;
       if (i > 0 && wd === ui.weekStart) cols += `<div class="wk" style="left:${i * DW}px"></div>`;
@@ -137,7 +153,7 @@ function renderAdmire() {
       hits += `<div class="adm-hit ${t ? 'has' : ''}" style="left:${i * DW}px;width:${DW}px" ${t ? `data-tip="day|${d}"` : ''}></div>`;
     }
     const pulse = `<div class="adm-g adm-pulse" style="height:${PH}px"><div></div>
-      <div class="adm-trk" style="--tw:${tw}px"><svg width="${tw}" height="${PH}" style="--d:${anim ? (0.15 + rowDelay).toFixed(2) : 0}s"><defs>${defs}<clipPath id="admc${r}"><rect x="0" y="-30" width="${tw}" height="${PH + 60}"/></clipPath></defs>
+      <div class="adm-trk" style="--tw:${tw}px"><svg width="${tw}" height="${PH}" style="--d:${anim ? ((0.15 + rowDelay) * TS).toFixed(2) : 0}s"><defs>${defs}<clipPath id="admc${r}"><rect x="0" y="-30" width="${tw}" height="${PH + 60}"/></clipPath></defs>
         <line x1="0" x2="${tw}" y1="${PBASE}" y2="${PBASE}" stroke="var(--line)"/><g clip-path="url(#admc${r})">${layers}</g>${labels}</svg>${hits}<div class="adm-wres"></div></div></div>`;
     // conflicts in this row: gray bars with whiskers at their real ends, named in black; packed into as few lines as fit
     let cfLane = '';
@@ -529,5 +545,12 @@ document.addEventListener('mouseup', () => {
   if (!admDrag) return;
   admDrag = null; document.body.classList.remove('adm-rs-x', 'adm-rs-y'); saveUI();
 });
-let admResize = null;
-window.addEventListener('resize', () => { if (!admOpen) return; clearTimeout(admResize); admResize = setTimeout(renderAdmire, 120); });
+// drawn again when the view's width changes: the window resized, or a phone turned on its side. Watched on the view
+// itself, as a phone can report the window's new size before the page has been laid out at it (admW: the width the
+// last drawing was made for)
+let admResize = null, admW = 0;
+new ResizeObserver(() => {
+  const el = $('#admire');
+  if (!admOpen || !el.offsetWidth || el.offsetWidth === admW) return;
+  clearTimeout(admResize); admResize = setTimeout(() => { if (admOpen && el.offsetWidth !== admW) renderAdmire(); }, 80);
+}).observe($('#admire'));

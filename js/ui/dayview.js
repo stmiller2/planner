@@ -135,12 +135,12 @@ function renderDayList(box, only, cur = ui.dayView) {
           <span class="acts"><button class="ic" data-act="fail-rm" data-fid="${it.fl.id}" title="Remove failed attempt">${ICON.trash}</button></span></div>`;
         return;
       }
-      const p = planOf(it.k);
+      const p = planOf(it.k), oca = it.k.oc ? ` data-oc="${it.k.oc}"` : '';   // (oc: a multi-day task's day, see occView)
       if (dvAdd && dvAdd.beforeId === it.k.id) sec += addBox(it.t.id);
-      sec += `<div class="dv-item ${p ? 'placed' : ''} ${it.k.done ? 'done' : ''}" data-id="${it.k.id}" style="--c:${esc(colorOf(it.t))}">
-        <input type="checkbox" data-act="done" data-id="${it.k.id}" ${it.k.done ? 'checked' : ''}>
+      sec += `<div class="dv-item ${p ? 'placed' : ''} ${it.k.done ? 'done' : ''}" data-id="${it.k.id}"${oca} style="--c:${esc(colorOf(it.t))}">
+        <input type="checkbox" data-act="done" data-id="${it.k.id}"${oca} ${it.k.done ? 'checked' : ''}>
         <div class="bd"><div class="tt">${esc(it.k.title)}${noteMark(it.k)}${tryBadge(it.k)}</div>${p ? `<div class="tm">${fmtSpan(p.start, p.dur)}</div>` : ''}</div>
-        <span class="acts"><button class="ic" data-act="kmenu" data-id="${it.k.id}" title="Task settings">${ICON.gear}</button><button class="ic qk qk-arch" data-act="arch-k" data-id="${it.k.id}" title="Archive">${ICON.archive}</button><button class="ic qk qk-del" data-act="del-k" data-id="${it.k.id}" title="Delete">${ICON.trash}</button></span></div>`;
+        <span class="acts"><button class="ic" data-act="kmenu" data-id="${it.k.id}"${oca} title="Task settings">${ICON.gear}</button><button class="ic qk qk-arch" data-act="arch-k" data-id="${it.k.id}" title="Archive">${ICON.archive}</button><button class="ic qk qk-del" data-act="del-k" data-id="${it.k.id}" title="Delete">${ICON.trash}</button></span></div>`;
       if (dvAdd && dvAdd.afterId === it.k.id) sec += addBox(it.t.id);
     });
     if (lastT) sec += '</div>';
@@ -208,13 +208,13 @@ function renderDayTimeline(box) {
           <div class="bi"><span class="fx">${ICON.x}</span><span class="tt">${esc(k.title)}</span><span class="tmi">${fmtTime(b.start)}</span></div>
           <div class="tm">failed · ${fmtSpan(b.start, b.dur)} · ${esc(b.it.t.name)}</div></div>`;
       }
-      const top = (b.start - lo) * PPM, h = Math.max(12, b.dur * PPM - 2), k = b.it.k, short = h < 38, tiny = h < 22;
-      return `<div class="dv-blk ${k.done ? 'done' : ''} ${short ? 'short' : ''} ${tiny ? 'tiny' : ''}" data-id="${k.id}" data-s="${b.start}" data-d="${b.dur}"
+      const top = (b.start - lo) * PPM, h = Math.max(12, b.dur * PPM - 2), k = b.it.k, short = h < 38, tiny = h < 22, oca = k.oc ? ` data-oc="${k.oc}"` : '';
+      return `<div class="dv-blk ${k.done ? 'done' : ''} ${short ? 'short' : ''} ${tiny ? 'tiny' : ''}" data-id="${k.id}"${oca} data-s="${b.start}" data-d="${b.dur}"
           style="--c:${esc(colorOf(b.it.t))};top:${top}px;height:${h}px;left:calc(${b.col} * 100% / ${b.ncol} + 3px);width:calc(100% / ${b.ncol} - 6px)">
         <div class="h t"></div>
-        <div class="bi"><input type="checkbox" data-act="done" data-id="${k.id}" ${k.done ? 'checked' : ''}><span class="tt">${esc(k.title)}</span>${noteMark(k)}${tryBadge(k)}<span class="tmi">${fmtTime(b.start)}</span></div>
+        <div class="bi"><input type="checkbox" data-act="done" data-id="${k.id}"${oca} ${k.done ? 'checked' : ''}><span class="tt">${esc(k.title)}</span>${noteMark(k)}${tryBadge(k)}<span class="tmi">${fmtTime(b.start)}</span></div>
         <div class="tm">${fmtSpan(b.start, b.dur)} · ${esc(b.it.t.name)}</div>
-        <button class="ic x" data-act="unplan" data-id="${k.id}" title="Unschedule">${ICON.x}</button>
+        <button class="ic x" data-act="unplan" data-id="${k.id}"${oca} title="Unschedule">${ICON.x}</button>
         <div class="h b"></div></div>`;
     }).join('');
     let now = '';

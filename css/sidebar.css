@@ -69,6 +69,10 @@ aside{border-right:1px solid var(--line);background:var(--panel);display:flex;fl
 .task.gs::before{top:9px;border-radius:2px 2px 0 0}
 .task.ge::before{bottom:9px;border-radius:0 0 2px 2px}
 .task.flash{animation:flash 1.4s ease-out}
+:is(.trow,.prow,.mt-row).flash{animation:flash2 1.4s ease-out}   /* a duplicated thread / project (dupDone) */
+@keyframes flash2{0%,30%{background:color-mix(in srgb,var(--accent) 18%,transparent)}100%{background:transparent}}
+/* a multi-day task's days done ("1/3 days": multiBadge) */
+.mday{flex:none;font-size:9.5px;font-weight:650;line-height:14px;padding:0 5px;border-radius:7px;white-space:nowrap;color:var(--muted);border:1px solid var(--line)}
 @keyframes flash{0%,30%{background:color-mix(in srgb,var(--cs) 30%,transparent)}100%{background:transparent}}
 .date{border:1px solid var(--line);background:var(--panel);border-radius:5px;font-size:11px;padding:1px 6px;cursor:pointer;white-space:nowrap;flex:none;font-variant-numeric:tabular-nums;min-width:52px}
 .date:hover{border-color:var(--muted)}

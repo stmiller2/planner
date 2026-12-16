@@ -48,7 +48,9 @@ js/core/  (no DOM; also loaded by the unit tests)
   prefs.js              `ui`: per-browser prefs (UI_PREFS) + new-task-box state
   model.js              `state`, migrate, the index (findTask / findThread / dayTasks / dayFails / findFail), chains and links, sub-thread
                         layout, order + conflict warnings, memo, mutate / undo / redo
-  ops.js                every edit (tasks, threads, projects, conflicts), archive / restore; multi-task ops
+  ops.js                every edit (tasks, threads, projects, conflicts), archive / restore; Duplicate (dupTask /
+                        dupThread / dupProject: undated, not-done copies); multi-day tasks (setMulti, addOcc, moveOcc,
+                        setOccDone, setOccPlan; setDone / setPlan / moveTask take an `oc`); multi-task ops
                         (dateTasks, linkTasks, unlinkTasks, setTasksDone, archiveTasks, delTasks, moveManyTo);
                         failed attempts (failTasks, failLater, unscheduleLater, unfailTask, removeFail);
                         sidebar drops into a chain (moveTasksTo(…, inChain), dropSingle)
@@ -86,7 +88,8 @@ js/ui/  (each view draws its part of the page and handles its own events)
                         `mGuessThread`: last added to on this device in the last few hours, localStorage
                         planner.mLastAdd, else the thread busiest around the day, else the one whose next unfinished
                         task is soonest; tapping it lists every thread and sub-thread, `mThreadRows`, day view's only
-                        those on that day until "Show all threads" (.mp-off), Cancel returning to the name; threads in the
+                        those on that day until "Show all threads" (.mp-off), Cancel returning to the name; Add adds one
+                        task and closes the box; threads in the
                         drawer end in a `.mt-end` marker, where a lifted task can be dropped), linked tasks drawn as on desktop but without the chain bar (`mTask`: number boxes), a long press on a
                         project or thread → its menu (with Add…, Rename… via `mRenameAny`; naming a new one cancelled: `mDropNew`), on a task → reorder
                         (let go in place after a long press: put back, no menu) (`mTreeLift` / `mTreeGhost` / `mTreeDrag` / `mTreeAim` / `mTreeDrop` → moveTasksTo, #mTreeLine; the copy that
@@ -102,14 +105,16 @@ js/ui/  (each view draws its part of the page and handles its own events)
                         moves it as Option would) and Set a
                         time… (openTimePop: a number pad, inputmode, and taps for :00 / :15 / :30 / :45 and AM / PM
                         acting on the field last focused, `mTpBtns`; the box just above the number pad, `mTpFit`), opened over the menu, which stays open and is drawn again when they close
-                        (`mPopOpen`, `mMenuBack`; menu.dataset.kid: its task); an Undo bar after touch changes (`mUndo`, in #toast); the task menu as
+                        (`mPopOpen`, `mMenuBack`; menu.dataset.kid: its task, menu.dataset.oc: a multi-day task's day,
+                        whose menu has Move this day… / Add a day…: `mReschedule(id, oc)`, `mAddDay`); an Undo bar after touch changes (`mUndo`, in #toast); the task menu as
                         a sheet with a title bar (`mMenuHead`) and, after Rename…, its link to the task before it in its
                         thread (`mLinkRow`: Off / Same day / Next day, its linkToPrev; app.js `m-link`, the menu
                         staying open), swiped down to close, and while it's open a tap
                         outside it only closes it (`mMenuEat`), while swipes and scrolls outside it go through to what's
                         under it and leave it open (dom.js's scroll close skips mobile); notes in a card of their own (`mNotes`); swipe up / down → setPull / weekShift (`mSw`,
                         one week per swipe; R, the pull before resistance, is a week's usual share, not an opened
-                        week's height; a step needs M_WTURN of it or an M_WFLICK flick); day-view touch swipes over the timeline or the list (enterStrip / setStripX /
+                        week's height; a step needs M_WTURN of it or an M_WFLICK flick; a swipe starting while the last
+                        step still slides lands it, weekAnim.finish, once it's seen to be a swipe); day-view touch swipes over the timeline or the list (enterStrip / setStripX /
                         daySlide; the list holds the same days side by side and moves with it: `.m-lrow`); day view's list as a bottom sheet (`mSheetSet`, set per day on entering
                         day view by `mSheetAuto`, dragged by .m-grab / its heading; a tap on the timeline's blank
                         space puts it down);
@@ -122,7 +127,8 @@ js/ui/  (each view draws its part of the page and handles its own events)
                         Option-drop; gapH, drag.h / drag.ch (gap heights), dragSrc (dimmed source rows / chips)
   archive.js            Archive window
   sidebar.js            tree, gear menus (task / thread / project / failed attempt), link menu, new-task boxes,
-                        click-to-insert, drag and drop, quickAct; markFailed + its follow-up prompt (#ask, hideAsk); multi-select `sel` (⌘ / Shift-click, revealChips) and #selbar
+                        click-to-insert, drag and drop, quickAct; markFailed + its follow-up prompt (#ask, hideAsk); multi-select `sel` (a plain click
+                        toggles, Shift-click a range; sidebar rows and calendar chips, where a click that selects also reveals; revealChips) and #selbar
                         (renderSelBar / selAct)
   calendar.js           renderCal (calWeeksHTML), fitRows (weekNeeds + fitSizes), week scrolling (weekShift), day drops, selRuns, next-day link lines;
                         failChip, tryBadge
@@ -135,8 +141,11 @@ js/ui/  (each view draws its part of the page and handles its own events)
   timeline-data.js      admireData(): lanes, spans, per-day counts. Unordered threads are `loose` lanes drawn on
                         L.host's row (nearest ordered thread above; null = project ribbon row); vs..ve = span a row
                         shows. No ordered work = no ribbon (p.s null; p.as..p.ae = full span)
-  timeline.js           renderAdmire, hover lists (admTipHTML / admTipList), folding, resizing; packs each week-row's
-                        project blocks into the highest free spot (label widths via admTW)
+  timeline.js           renderAdmire, hover lists (admTipHTML / admTipList), folding, resizing (a ResizeObserver on #admire:
+                        redrawn when its width changes, e.g. a phone turned on its side; admW); packs each week-row's
+                        project blocks into the highest free spot (label widths via admTW); the axis's month names (a 1st
+                        just after a row's start takes the year, or the row-start name's place); range All / 12 / 8 / 4
+                        weeks; mobile draws in quicker (TS, css/mobile.css)
   dayview.js            renderDay (list + hour timeline), adding tasks to a day, day swiping
   dayview-edit.js       time popover, dragging / resizing blocks, conflict drag, thread-heading tooltip
   notes.js              noteMark, the hover note (after 1 s), which is also the note editor (editInTip, editNotes);
@@ -157,12 +166,13 @@ js/main.js              calls start(); loaded last
 state    = { version: 5, title?, projects: [project], archive: [entry], conflicts: [conflict] }
 project  = { id, name, threads: [thread], unordered? }
 thread   = { id, name, color, tasks: [task], threads: [sub-thread], afterTask, unordered? }
-task     = { id, title, date: 'YYYY-MM-DD' | null, done, linkToPrev: null | 'sameDay' | 'nextDay', plan?, notes?, fails? }
+task     = { id, title, date: 'YYYY-MM-DD' | null, done, linkToPrev: null | 'sameDay' | 'nextDay', plan?, notes?, fails?, multi?, occ? }
 fail     = { id, date, start?, dur?, done?, prev?, next?, joined? }   a failed attempt: the date (and day-view slot)
            the task had when marked failed; done / prev / next (it was done, links cut from it) let unfailTask undo
            it; joined: the id of the attempt it failed same-day linked to (failInto), so the calendar keeps the
            two one bubble (dayFailRuns) whatever is put between their tasks later. Version-4 files didn't record
            it (migrate infers it from the links); early version-5 ones say `true` (migrate finds the attempt).
+occ      = [{ id, date, done, start?, dur? }]   a multi-day task's days (multi: true), by date, one a day
 entry    = { id, kind: 'task' | 'thread' | 'project', at, item, from }   at = date archived, from = where it was
 conflict = { id, title, start, end }   end inclusive; start null = undated
 ```
@@ -178,6 +188,14 @@ conflict = { id, title, start, end }   end inclusive; start null = undated
   (`planOf`). With the "Keep day-view times" setting (`ui.keepTimes`), `mutate` calls `keepTimes` (core/model.js)
   after every change to move the slot with a task that changed day (or give a rescheduled failed task its attempt's).
 - `notes`: non-empty when present; set with `setTaskNotes`.
+- `multi` / `occ` (core/model.js, see `occView`): one task, several days (the task menu's "Multi-day" switch, `setMulti`).
+  `date` is its first day and `done` whether every day is done (`occDerive`); it has no links and can't fail. Code that
+  only knows `date` / `done` (moves, shifting, chains, the sidebar checkbox) still works: `normalize` → `syncMulti`
+  moves / ticks every day to match. `dayTasks(d)` lists a day as `occView(k, o)` (that day's date / done / plan, `oc`),
+  so views reading `it.k` need nothing else; their elements carry `data-oc`, and writes go through `setDone`,
+  `setPlan`, `moveTask(…, oc)` / `moveOcc`, `setOccPlan`. Calendar: a chip per day (`calWeeksHTML`, `chip(…, o)`); a
+  sidebar drop adds a day (`calDropOn` → `addOcc`); a chip's drag moves its day (`drag.oc`). Keys that tell elements
+  apart (chipKey, dvKey) include the day.
 - `fails`: non-empty when present, oldest first. `failTasks` moves the task's date into it and unschedules the task;
   each one is drawn on its day (calendar `failChip`, day-view `.dv-item.failed` / `.dv-blk.failed`, Timeline `fail`
   dots) as an element with `data-fid` / `data-kid` and no `data-id`, so the task handlers (selection, notes, day-view
@@ -217,6 +235,8 @@ for live preview) must call `touch()`.
 | day view list or blocks | `renderDayList`, `renderDayTimeline` (ui/dayview.js) |
 | Timeline | `admireData` (ui/timeline-data.js), `renderAdmire`, `admTipHTML` (ui/timeline.js) |
 | multi-select, selection bar | end of ui/sidebar.js; ops under "several tasks at once" in core/ops.js |
+| multi-day tasks | `occView` / `syncMulti` (core/model.js), ops under "multi-day tasks" (core/ops.js); `data-oc` on chips, day-view items / blocks, menus (`openTaskMenu`: menu.dataset.oc) |
+| Duplicate | `dupTask` / `dupThread` / `dupProject` (core/ops.js); menu items in `openTaskMenu` / `openThreadMenu` / `openProjectMenu`; `dupDone` (app.js) |
 | task notes | ui/notes.js, `setTaskNotes`, task menu `openTaskMenu` (ui/sidebar.js) |
 | drag motion | sidebar: `treeGap` / `gapPlace`, drop → `treeRectsFor` + `flipTo` (ui/sidebar.js); calendar: `calGap` / `calGapAt` (where it lands: `dayDropBefore`, core/model.js), drop → `flipTo` (ui/calendar.js); day view: `dvAim` / `dvFrame` (eased ghost), `dvLane` (its lane while moving), `dvRest` → `dvReflow` (columns make room once the pointer pauses), `dvGap`, `dvUp` → `flipTo` (ui/dayview-edit.js); gap heights: `gapH` (what lands at that spot: `treeMoving`, `calLanding`, listTarget.ids); helpers in ui/dom.js |
 | failed attempts | `failTasks` / `failLater` / `unscheduleLater` / `unfailTask` / `removeFail` (core/ops.js), `dayItems` / `dayOrder` / `dayDropBefore` (core/model.js), `markFailed`, `openFailMenu` (ui/sidebar.js), `failChip` (ui/calendar.js), `renderDayList` / `renderDayTimeline`, `admireData` (`fail` kind) |

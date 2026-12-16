@@ -31,6 +31,7 @@ function admireData(range, withPlan) {
   const undatedL = [];   // finished tasks with no date: [{ k, L }] (counted and listed under the timeline)
   const proj = (key, name, arch, loose = false) => { if (!projs.has(key)) projs.set(key, { key, name, arch, loose, lanes: [] }); return projs.get(key); };
   const addTask = (L, k, arch) => {
+    if (k.multi && k.occ && k.occ.length) return k.occ.forEach((o, j) => addTask(L, { ...occView(k, o), multi: false, fails: j ? undefined : k.fails }, arch));   // (a multi-day task: each day; its failed attempts once)
     const d = isoDate(k.date);
     if (k.done) { if (d) all.push({ d, k, L, plan: false }); else undatedL.push({ k, L }); }
     else if (d && withPlan && !arch) all.push({ d, k, L, plan: true });

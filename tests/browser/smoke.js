@@ -393,7 +393,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       const id = await items.nth(0).getAttribute('data-id'), id2 = await items.nth(1).getAttribute('data-id');
       assert.strictEqual(await items.nth(0).locator('[data-act="kmenu"]').isVisible(), false);
       await items.nth(0).hover(); await items.nth(0).locator('[data-act="kmenu"]').click();
-      assert.deepStrictEqual(await page.$$eval('#menu button', bs => bs.map(b => b.dataset.act)), ['k-notes', 'k-unsched', 'k-fail', 'arch-k', 'del-k']);
+      assert.deepStrictEqual(await page.$$eval('#menu button', bs => bs.map(b => b.dataset.act)), ['k-notes', 'k-unsched', 'k-fail', 'dup-k', 'arch-k', 'del-k']);
       assert.strictEqual(await page.evaluate(() => tpop), null);   // (the gear doesn't open the time box)
       await page.click('#menu [data-act="del-k"]'); assert.ok(!(await task(id)));
       const it2 = page.locator(`#dayview .dv-item[data-id="${id2}"]`);
@@ -402,15 +402,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await page.mouse.move(5, 5); await page.keyboard.press('Control+z'); assert.ok(await task(id));
       await page.keyboard.press('Escape');
     });
-    await check('selecting several sidebar tasks: ⌘-click, Shift-click range, the bar, Esc', async () => {
+    await check('selecting several sidebar tasks: a click, Shift-click range, the bar, Esc', async () => {
       await page.keyboard.press('Escape'); await page.keyboard.press('c'); await sleep(300);
-      await page.click('.task[data-id="m3"] .title', { modifiers: ['Meta'] });
+      await page.click('.task[data-id="m3"] .title');
       await page.click('.task[data-id="m5"] .title', { modifiers: ['Shift'] });
       assert.deepStrictEqual(await page.$$eval('#tree .task.sel', rs => rs.map(r => r.dataset.id)), ['m3', 'm4', 'm5']);
       assert.ok(await page.locator('#selbar.on').isVisible());
       assert.match(await page.locator('#selbar .sb-n').textContent(), /3 tasks selected/);
       assert.ok(await page.locator('#grid .chip.sel[data-id="m4"]').count() === 1);
-      await page.click('.task[data-id="m4"] .title', { modifiers: ['Meta'] });   // ⌘-click again: out
+      await page.click('.task[data-id="m4"] .title');   // a click again: out
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 2);
       await page.keyboard.press('Escape');
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 0);
@@ -418,7 +418,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     });
     await check('several selected tasks dragged onto a calendar day all get that date (one undo step)', async () => {
       const was = [(await task('a7')).date, (await task('l3')).date];
-      for (const id of ['a7', 'l3', 'l4']) await page.click(`.task[data-id="${id}"] .title`, { modifiers: ['Meta'] });
+      for (const id of ['a7', 'l3']) await page.click(`.task[data-id="${id}"] .title`);
+      await page.click(`.task[data-id="l4"] .title`, { modifiers: ['Meta'] });   // (⌘-click selects too)
       await selPainted();
       const s = await page.locator('.task[data-id="l3"] .title').boundingBox(), d = await page.locator('#grid .day[data-date="2026-11-10"]').boundingBox();
       await page.mouse.move(s.x + 10, s.y + s.height / 2); await page.mouse.down();
@@ -428,7 +429,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 3);   // still selected
       await page.keyboard.press('Control+z');
       assert.deepStrictEqual([(await task('a7')).date, (await task('l3')).date], was);
-      await page.click('.task[data-id="l3"] .title');   // a plain click on a selected task keeps the selection
+      await page.click('.task[data-id="l3"] .title');   // a click on a selected task takes it out, and another puts it back
+      assert.strictEqual(await page.locator('#tree .task.sel').count(), 2);
+      await page.click('.task[data-id="l3"] .title');
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 3);
       await page.click('#prev'); await sleep(400); await page.click('#next'); await sleep(400);   // the header: kept too
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 3);
@@ -437,10 +440,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 0);
       assert.strictEqual(await page.locator('#tree .task.sel').count(), 0);
     });
-    await check('⌘ / Shift-click on calendar chips selects; dragging a selected chip takes the whole selection', async () => {
+    await check('a click on calendar chips selects; dragging a selected chip takes the whole selection', async () => {
       await page.keyboard.press('Escape'); await selPainted();   // (a clean start, even if the check before stopped partway)
-      await page.click('#grid .chip[data-id="a4"] .tt', { modifiers: ['Meta'] }); await selPainted();
-      await page.click('#grid .chip[data-id="m2"] .tt', { modifiers: ['Meta'] }); await selPainted();
+      await page.click('#grid .chip[data-id="a4"] .tt'); await sleep(350); await selPainted();
+      await page.click('#grid .chip[data-id="m2"] .tt'); await sleep(350); await selPainted();
       assert.deepStrictEqual(await page.$$eval('#tree .task.sel', rs => rs.map(r => r.dataset.id)).then(x => x.sort()), ['a4', 'm2']);
       await sleep(100); assert.strictEqual(await page.locator('#grid .selrun .chip[data-id="m2"]').count(), 1);
       const s = await page.locator('#grid .chip[data-id="m2"] .tt').boundingBox(), d = await page.locator('#grid .day[data-date="2026-11-13"]').boundingBox();
@@ -455,7 +458,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       const it = page.locator('#grid .day[data-date="2026-11-09"] .items');
       await it.evaluate(x => { x.scrollTop = 0; });
       assert.ok(await it.evaluate(x => x.scrollHeight > x.clientHeight + 20), 'the day overflows');
-      await page.click('.task[data-id="m11"] .title', { modifiers: ['Meta'] }); await sleep(500);
+      await page.click('.task[data-id="m11"] .title'); await sleep(500);
       const vis = await page.evaluate(() => { const c = document.querySelector('#grid .chip[data-id="m11"]'), it = c.closest('.items');
         const r = c.getBoundingClientRect(), ir = it.getBoundingClientRect(); return r.top >= ir.top - 1 && r.bottom <= ir.bottom + 1; });
       assert.ok(vis, 'm11 in view');
@@ -555,6 +558,52 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await page.mouse.move(cg.x + cg.width / 2, cg.y + cg.height / 2); await sleep(100); await page.mouse.up(); await sleep(300);
       assert.strictEqual((await task('m3')).date, d1);
       await page.keyboard.press('Control+z'); assert.strictEqual((await task('m3')).date, d0);
+    });
+    const dragTo = async (src, dst) => {
+      const s = await page.locator(src).boundingBox(), d = await page.locator(dst).boundingBox();
+      await page.mouse.move(s.x + 10, s.y + s.height / 2); await page.mouse.down();
+      for (let i = 1; i <= 10; i++) { await page.mouse.move(s.x + (d.x + 20 - s.x) * i / 10, s.y + (d.y + 30 - s.y) * i / 10); await sleep(20); }
+      await page.mouse.up(); await sleep(300);
+    };
+    await check('multi-day: switched on in the task menu, dropped on more days, each day ticked on its own; done in the sidebar once all are', async () => {
+      await page.keyboard.press('Escape'); await selPainted();
+      await page.locator('.task[data-id="m5"]').hover(); await page.click('.task[data-id="m5"] [data-act="kmenu"]');
+      await page.click('#menu label:has-text("Multi-day")'); await page.keyboard.press('Escape');
+      await dragTo('.task[data-id="m5"] .title', '#grid .day[data-date="2026-11-10"]');
+      await dragTo('.task[data-id="m5"] .title', '#grid .day[data-date="2026-11-12"]');
+      const days = async () => (await task('m5')).occ.map(o => o.date + (o.done ? '+' : ''));
+      const d0 = (await task('m5')).occ[0].date;
+      assert.deepStrictEqual(await days(), [d0, '2026-11-10', '2026-11-12']);
+      assert.strictEqual(await page.locator('#grid .chip[data-id="m5"]').count(), 3);
+      for (const d of ['2026-11-10', '2026-11-12']) await page.click(`#grid .day[data-date="${d}"] .chip[data-id="m5"] input`);
+      assert.strictEqual((await task('m5')).done, false);
+      assert.strictEqual(await page.locator('.task[data-id="m5"].done').count(), 0);
+      await dragTo('#grid .day[data-date="2026-11-12"] .chip[data-id="m5"] .tt', '#grid .day[data-date="2026-11-13"]');   // a chip moves just its day
+      assert.deepStrictEqual(await days(), [d0, '2026-11-10+', '2026-11-13+']);
+      await page.click(`#grid .day[data-date="${d0}"] .chip[data-id="m5"] input`);
+      assert.strictEqual((await task('m5')).done, true);
+      assert.strictEqual(await page.locator('.task[data-id="m5"].done').count(), 1);
+      for (let i = 0; i < 7; i++) await page.keyboard.press('Control+z');
+      assert.strictEqual((await task('m5')).multi, undefined);
+    });
+    await check('Duplicate in the task, thread and project menus: a copy right after the original', async () => {
+      const n = () => page.evaluate(() => [state.projects.length, findThread('t2').p.threads.length, findThread('t2').t.tasks.length]);
+      const was = await n();
+      await page.locator('.task[data-id="m6"]').hover(); await page.click('.task[data-id="m6"] [data-act="kmenu"]'); await page.click('#menu [data-act="dup-k"]');
+      await page.locator('.thread[data-tid="t2"] > .trow').hover(); await page.click('.thread[data-tid="t2"] > .trow [data-act="tmenu"]'); await page.click('#menu [data-act="dup-t"]');
+      const pr = `.proj[data-pid="${await page.evaluate(() => findThread('t2').p.id)}"] > .prow`;
+      await page.locator(pr).hover(); await page.click(`${pr} [data-act="pmenu"]`); await page.click('#menu [data-act="dup-p"]');
+      assert.deepStrictEqual(await n(), [was[0] + 1, was[1] + 1, was[2] + 1]);
+      const ks = await page.evaluate(() => findThread('t2').t.tasks.map(k => k.title)), i = ks.indexOf((await task('m6')).title);
+      assert.strictEqual(ks[i + 1], ks[i]);
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+      assert.deepStrictEqual(await n(), was);
+    });
+    await check('Timeline: 12 / 8 / 4 weeks', async () => {
+      await page.keyboard.press('-'); await sleep(300);
+      await page.click('#admRange button[data-v="8"]'); await sleep(300);
+      assert.strictEqual(await page.locator('#admRange button.on').getAttribute('data-v'), '8');
+      await page.click('#admRange button[data-v="all"]'); await page.keyboard.press('-'); await sleep(300);
     });
     await check('Settings shows where the data is, and Data file moves it to another folder', async () => {
       await page.keyboard.press('s');

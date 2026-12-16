@@ -80,6 +80,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act;
   const id = a.dataset.id || (a.closest('[data-id]') || {}).dataset?.id;
+  const oc = a.dataset.oc || (a.closest('[data-oc]') || {}).dataset?.oc || null;   // (one day of a multi-day task)
   switch (act) {
     case 'toggle': ui.collapsed[id] = !ui.collapsed[id]; saveUI(); render(); break;
     case 'add-thread': addThread(id); break;
@@ -96,6 +97,9 @@ document.addEventListener('click', e => {
     }
     case 'pmenu': openProjectMenu(id, a); break;
     case 'del-p': closeMenu(); delProject(id); break;
+    case 'dup-p': { closeMenu(); const n = dupProject(id); if (n) dupDone(n, 'p'); break; }
+    case 'dup-t': { closeMenu(); const n = dupThread(id); if (n) dupDone(n, 't'); break; }
+    case 'dup-k': { closeMenu(); const n = dupTask(id); if (n) dupDone(n, 'k'); break; }
     case 'arch-p': closeMenu(); archiveProject(id); break;
     case 'p-up': moveProject(id, -1); break;
     case 'p-down': moveProject(id, 1); break;
@@ -111,24 +115,25 @@ document.addEventListener('click', e => {
       const f = findTask(id); if (!f || (f.task.linkToPrev || '') === a.dataset.v) break;
       setLink(id, a.dataset.v); mUndo(a.dataset.v ? 'Linked' : 'Unlinked'); mMenuBack(menu.dataset.kid); break;
     }
-    case 'unsched': moveTask(id, null); break;
+    case 'unsched': moveTask(id, null, false, oc); break;
     case 'kmenu': openTaskMenu(id, a); break;
     case 'k-notes': if (MOBILE) mNotes(id); else { closeMenu(); editNotes(id, menuTask); } break;   // (mobile: a card of its own over the menu, which stays open: mobile.js)
-    case 'k-day': { closeMenu(); const f = findTask(id); if (f && f.task.date) { if (admOpen) closeAdmire(); openDay(f.task.date); } break; }   // (mobile's task menu)
-    case 'k-resched': mReschedule(id); break;   // (mobile's task menu, which stays open under it: mobile.js)
+    case 'k-day': { closeMenu(); const k = taskView(id, oc); if (k && k.date) { if (admOpen) closeAdmire(); openDay(k.date); } break; }   // (mobile's task menu)
+    case 'k-resched': mReschedule(id, oc); break;   // (mobile's task menu, which stays open under it: mobile.js)
+    case 'k-addday': mAddDay(id); break;
     case 'm-add-k': closeMenu(); mAddTask(id); break;          // (mobile's thread / project menus)
     case 'm-ren-t': closeMenu(); mRenameAny('t', id); break;
     case 'm-ren-p': closeMenu(); mRenameAny('p', id); break;
     case 'k-rename': mRename(id); break;
-    case 'k-time': openTimePop(id, 0, 0); break;   // (placed by css/mobile.css, over the menu)
-    case 'k-done': { closeMenu(); const f = findTask(id); if (f) mutate(() => f.task.done = !f.task.done); break; }   // (mobile's task menu)
+    case 'k-time': openTimePop(id, 0, 0, oc); break;   // (placed by css/mobile.css, over the menu)
+    case 'k-done': { closeMenu(); const k = taskView(id, oc); if (k) setDone(id, !k.done, oc); break; }   // (mobile's task menu)
     case 'acct': openAccount(a); break;
     case 'acct-export': closeMenu(); $('#exportBtn').click(); break;
     case 'acct-import': closeMenu(); $('#importFile').click(); break;
     case 'acct-out': closeMenu(); server.signOut(); break;
     case 'del-k': closeMenu(); delTask(id); quickAct('del'); break;
     case 'arch-k': closeMenu(); archiveTask(id); quickAct('arch'); break;
-    case 'k-unsched': closeMenu(); moveTask(id, null); break;
+    case 'k-unsched': closeMenu(); moveTask(id, null, false, oc); break;
     case 'k-fail': closeMenu(); markFailed([id]); break;
     case 'fail-rm': closeMenu(); removeFail(a.dataset.fid); break;
     case 'k-unfail': closeMenu(); unfailTask(id); break;
@@ -142,9 +147,17 @@ document.addEventListener('click', e => {
       ids.forEach(x => open ? drOpen.delete(x) : drOpen.add(x)); render(); break;
     }
     case 'sel-clear': case 'sel-date': case 'sel-link': case 'sel-unlink': case 'sel-done': case 'sel-fail': case 'sel-arch': case 'sel-del': selAct(act, a); break;
-    case 'unplan': { const f = findTask(id); if (f) mutate(() => { delete f.task.plan; }); break; }
+    case 'unplan': setPlan(id, null, oc); break;
   }
 });
+// after Duplicate: a copied task is picked out in the sidebar (reveal); a copied thread or project is scrolled into
+// view there and flashes
+function dupDone(id, kind) {
+  if (kind === 'k') { if (!MOBILE) reveal(id); toast('Duplicated', 2000); return; }
+  const el = kind === 'p' ? $(`#tree section.proj[data-pid="${id}"] > .prow, #tree .mt-node[data-mt="${id}"] > .mt-row`) : $(`#tree .thread[data-tid="${id}"] > .trow, #tree .mt-node[data-mt="${id}"] > .mt-row`);
+  if (el) { el.scrollIntoView({ block: 'nearest', behavior: MOTION() ? 'smooth' : 'auto' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+  toast('Duplicated', 2000);
+}
 // right-clicking a task (sidebar row, calendar chip, day-view list item or block) opens its menu at the pointer
 // (rename boxes keep the browser's own menu, for copy / paste)
 // A Mac Ctrl-click opens it on the press and then, on release, sends an ordinary click: that click is eaten (else it
@@ -168,7 +181,8 @@ document.addEventListener('pointerdown', () => { ctxEat = false; }, true);
 }, true));
 document.addEventListener('change', e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
-  if (a.dataset.act === 'done') { const f = findTask(a.dataset.id); if (f) mutate(() => f.task.done = a.checked); }
+  if (a.dataset.act === 'done') setDone(a.dataset.id, a.checked, a.dataset.oc || null);
+  else if (a.dataset.act === 'k-multi') { setMulti(a.dataset.id, a.checked); if (MOBILE) mMenuBack(a.dataset.id); }   // (mobile: its menu again, with Add a day…)
   else if (a.dataset.act === 't-order') setThreadOrdered(a.dataset.id, a.checked);
   else if (a.dataset.act === 'p-order') setProjectOrdered(a.dataset.id, a.checked);
   else if (a.dataset.act === 'color') { const f = findThread(a.dataset.id); if (f) mutate(() => f.t.color = a.value); }

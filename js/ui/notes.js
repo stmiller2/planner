@@ -89,11 +89,12 @@ function openNotesTip(el, f) {   // (also for a task without notes, to write som
   dropNotesTip();
   // a short day-view block shows only part of its label, so the note carries its time and thread too; a calendar
   // chip with notes has no hover title (it would cover this), so its path goes here instead
-  const p = el.classList.contains('dv-blk') && el.classList.contains('short') && planOf(f.task);
+  const k = taskView(f.task.id, el.dataset.oc) || f.task;   // (a multi-day task: as it is that day)
+  const p = el.classList.contains('dv-blk') && el.classList.contains('short') && planOf(k);
   const sub = p ? `${fmtSpan(p.start, p.dur)} · ${f.t.name}` : el.classList.contains('chip') ? [f.p.name, ...f.path].join(' › ') + (isLoose(f.p, f.t) ? '' : ` #${f.i + 1}`) : '';
   ntip.style.setProperty('--c', colorOf(f.t));
   // a short block's checkbox is hard to hit, so its note carries one too (ticking it is the same as ticking the block)
-  const ck = p ? `<input type="checkbox" data-act="done" data-id="${f.task.id}" ${f.task.done ? 'checked' : ''}>` : '';
+  const ck = p ? `<input type="checkbox" data-act="done" data-id="${f.task.id}" ${k.oc ? `data-oc="${k.oc}"` : ''} ${k.done ? 'checked' : ''}>` : '';
   ntip.innerHTML = `<div class="nt-t ${ck ? 'ck' : ''}">${ck}<span>${esc(f.task.title)}</span></div>${sub ? `<div class="tm">${esc(sub)}</div>` : ''}${f.task.notes ? `<div class="nt-b">${linkifyNotes(f.task.notes)}</div>` : ''}`;
   ntip.style.display = 'block'; ntip.scrollTop = 0;
   ntOn = el; ntId = f.task.id; ntShownText = f.task.notes; ntRect = el.getBoundingClientRect();

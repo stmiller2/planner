@@ -165,6 +165,12 @@ body.mobile .adm-day{font-size:10.5px}
 body.mobile .adm-day.today{bottom:0;line-height:15px;border-radius:8px;background:var(--accent);color:#fff;font-weight:700}
 body.mobile .adm-cols .td{border-left:2px solid color-mix(in srgb,var(--accent) 80%,transparent)}
 body.mobile :is(.adm-sres,.adm-wres){display:none}
+/* the drawing comes in quicker than on desktop (its delays are shortened to match: renderAdmire's TS) */
+body.mobile .adm-pulse .adm-trk svg{animation-duration:.7s}
+body.mobile :is(.adm-bg,.adm-cf){animation-duration:.55s}
+body.mobile .adm-links path{animation-duration:.4s}
+body.mobile .adm-dot{animation-duration:.4s}
+body.mobile .adm-tag{animation-duration:.35s}
 body.mobile .adm-foot{text-align:center;margin-top:14px}
 body.mobile #admtip{width:min(330px,calc(100vw - 16px))}
 /* the list, as a drawer */

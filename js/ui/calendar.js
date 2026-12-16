@@ -10,7 +10,8 @@ const archivedByDate = memo(() => {
   const archOn = {};
   (state.archive || []).forEach(e => {
     const fr = e.from || {}, add = (k, color, name, path) => {
-      if (k.date) (archOn[k.date] = archOn[k.date] || []).push({ k, color, name, path });
+      if (k.multi) (k.occ || []).forEach(o => (archOn[o.date] = archOn[o.date] || []).push({ k: occView(k, o), color, name, path }));   // (a multi-day task: each day)
+      else if (k.date) (archOn[k.date] = archOn[k.date] || []).push({ k, color, name, path });
       (k.fails || []).forEach((fl, a) => (archOn[fl.date] = archOn[fl.date] || []).push({ k, color, name, path, fl, a }));   // its failed attempts too
     };
     if (e.kind === 'task') { const live = fr.tid && findThread(fr.tid); add(e.item, live ? colorOf(live.t) : fr.color || PALETTE[0], (fr.path || []).slice(-1)[0] || '', (fr.path || []).join(' › ')); return; }
@@ -47,11 +48,13 @@ function renderCal() {
    what a full redraw would. The first day shown is labelled with its month by firstLabels, afterwards. */
 function calWeeksHTML(start, weeks, row0) {
   const end = addDays(start, weeks * 7 - 1), today = todayISO();
-  // boxes: runs of tasks joined by same-day links (shown together in a dashed box)
+  // boxes: runs of tasks joined by same-day links (shown together in a dashed box); a multi-day task (no links): a chip
+  // on each of its days (o: that day)
   const byDate = {};
   for (const { p, t, path } of allThreads()) {
     const n = t.tasks.length; let i = 0;
     while (i < n) {
+      if (t.tasks[i].multi) { t.tasks[i].occ.forEach(o => { if (o.date >= start && o.date <= end) (byDate[o.date] = byDate[o.date] || []).push({ p, t, path, s: i, e: i, o }); }); i++; continue; }
       let j = i; while (j + 1 < n && t.tasks[j + 1].linkToPrev === 'sameDay') j++;
       const d = t.tasks[i].date;
       if (d && d >= start && d <= end) (byDate[d] = byDate[d] || []).push({ p, t, path, s: i, e: j });
@@ -77,7 +80,7 @@ function calWeeksHTML(start, weeks, row0) {
       // runs and failed attempts in the day's own order (see dayItems), so an attempt stays where it happened
       const posOf = dayOrder(d);
       const items = (byDate[d] || []).map(r => {
-        const chips = []; for (let k = r.s; k <= r.e; k++) chips.push([r.t.tasks[k].id, chip(r, k)]);
+        const chips = []; for (let k = r.s; k <= r.e; k++) chips.push([r.t.tasks[k].id, chip(r, k, r.o)]);
         return [posOf(r.t.tasks[r.s].id), r.e > r.s ? `<div class="grp" style="--c:${esc(colorOf(r.t))}">${selRuns(chips)}</div>` : selRuns(chips)];
       }).concat(dayFailRuns(d).map(g => [posOf(g[0].fl.id), g.length > 1 ? `<div class="grp" style="--c:${esc(colorOf(g[0].t))}">${g.map(failChip).join('')}</div>` : failChip(g[0])]))
         .sort((a, b) => a[0] - b[0]).map(x => x[1]).join('') + (archOn[d] || []).map(archChip).join('');
@@ -335,18 +338,20 @@ function selRuns(chips) {
 }
 // mobile (mobile.js): just the title, on one line
 const mChip = (cls, attrs, color, title) => `<div class="chip m ${cls}" ${attrs} style="--c:${esc(color)}"><div class="tt">${esc(title)}</div></div>`;
-function chip({ p, t, path }, i) {
-  const k = t.tasks[i];
-  if (MOBILE) return mChip(k.done ? 'done' : '', `data-id="${k.id}" data-thread="${t.id}"`, colorOf(t), k.title);
+// o: one day of a multi-day task (data-oc: which; its checkbox and × act on that day)
+function chip({ p, t, path }, i, o) {
+  const k0 = t.tasks[i], k = o ? occView(k0, o) : k0, oca = o ? ` data-oc="${o.id}"` : '';
+  if (MOBILE) return mChip(k.done ? 'done' : '', `data-id="${k.id}" data-thread="${t.id}"${oca}`, colorOf(t), k.title);
   // next-day links to the task before / after it in the thread (see showLinkLines)
   const prev = k.linkToPrev === 'nextDay' && i > 0 ? t.tasks[i - 1] : null, next = t.tasks[i + 1] && t.tasks[i + 1].linkToPrev === 'nextDay' ? t.tasks[i + 1] : null;
   const nd = prev || next ? `<span class="nd">linked to ${prev && next ? 'prior and later tasks' : prev ? 'a prior task' : 'a later task'}</span>` : '';
   const links = (prev ? [prev.id] : []).concat(next ? [next.id] : []).join(' ');
-  return `<div class="chip ${k.done ? 'done' : ''}${sel.has(k.id) ? ' sel' : ''}" draggable="true" data-id="${k.id}" data-thread="${t.id}" ${links ? `data-links="${links}"` : ''} style="--c:${esc(colorOf(t))}"
+  const md = o ? ` · day ${k0.occ.indexOf(o) + 1}/${k0.occ.length}` : '';   // (a multi-day task: which of its days)
+  return `<div class="chip ${k.done ? 'done' : ''}${sel.has(k.id) ? ' sel' : ''}" draggable="true" data-id="${k.id}"${oca} data-thread="${t.id}" ${links ? `data-links="${links}"` : ''} style="--c:${esc(colorOf(t))}"
       ${k.notes ? '' : `title="${esc([p.name, ...path].join(' › '))}${isLoose(p, t) ? '' : ` #${i + 1}`}"`}>
-    <input type="checkbox" data-act="done" data-id="${k.id}" ${k.done ? 'checked' : ''}>
-    <div class="cb" data-act="reveal" data-id="${k.id}"><div class="tt">${esc(k.title)}${noteMark(k)}</div><div class="ts"><span class="tn">${esc(t.name)}${isLoose(p, t) ? '' : ` · ${i + 1}/${t.tasks.length}`}</span>${tryBadge(k)}${nd}</div></div>
-    <button class="ic cx" data-act="unsched" data-id="${k.id}" title="Unschedule" draggable="false">${ICON.x}</button>
+    <input type="checkbox" data-act="done" data-id="${k.id}"${oca} ${k.done ? 'checked' : ''}>
+    <div class="cb" data-act="reveal" data-id="${k.id}"><div class="tt">${esc(k.title)}${noteMark(k)}</div><div class="ts"><span class="tn">${esc(t.name)}${isLoose(p, t) ? '' : ` · ${i + 1}/${t.tasks.length}`}${md}</span>${tryBadge(k)}${nd}</div></div>
+    <button class="ic cx" data-act="unsched" data-id="${k.id}"${oca} title="${o ? 'Remove this day' : 'Unschedule'}" draggable="false">${ICON.x}</button>
   </div>`;
 }
 /* A failed attempt (task.fails, see failTasks): a struck, hatched chip on the day it happened. It isn't the task
@@ -381,15 +386,19 @@ const grid = $('#grid');
 // (mobile: none, as a tap's emulated mouseover would leave the chip lit)
 grid.addEventListener('mouseover', e => { if (drag || MOBILE) return; const c = e.target.closest('.chip'); setHL(c ? c.dataset.id || c.dataset.kid || null : null); });
 grid.addEventListener('mouseleave', () => setHL(null));
-// ⌘ / Ctrl / Shift-click a chip: select it, as in the sidebar (Shift: every chip between, day by day; selClick in sidebar.js)
+// a click on a chip selects it, as in the sidebar (Shift: every chip between, day by day; selClick in sidebar.js). A
+// plain click that selects it also shows the task in the sidebar (reveal), once it's clear it isn't a double-click
+// (a rename). (mobile: a tap opens its menu instead, mobile.js)
 grid.addEventListener('mousedown', e => {   // (Shift-click would otherwise select the text in between)
   if (e.shiftKey && e.target.closest('.chip[data-id]') && !e.target.closest('input, button, .inl')) e.preventDefault();
 });
 grid.addEventListener('click', e => {
   const c = e.target.closest('.chip[data-id]');
-  if (!c || !(e.metaKey || e.ctrlKey || e.shiftKey) || e.target.closest('input, button, .inl')) return;
+  if (MOBILE || !c || e.target.closest('input, button, .inl')) return;
   e.stopPropagation(); clearTimeout(revealTimer); closeMenu();
-  selClick(c.dataset.id, e.shiftKey, $$('#grid .chip[data-id]').map(x => x.dataset.id));
+  const id = c.dataset.id, was = sel.has(id);
+  selClick(id, e.shiftKey, $$('#grid .chip[data-id]').map(x => x.dataset.id));
+  if (!was && !e.shiftKey && !(e.metaKey || e.ctrlKey) && e.detail === 1) revealTimer = setTimeout(() => reveal(id), 250);
 });
 /* Dragging a task over a day opens a gap in its list where the task would land (calGap; tasks sit in sidebar order),
    and on the drop the chips slide into place: within a day from where they were, onto it from the gap; chips that
@@ -401,9 +410,11 @@ function calLanding(split) {
   const f = findTask(drag.id); if (split || !f) return [drag.id];
   const [s, e] = dayRunOf(f.t, f.i); return f.t.tasks.slice(s, e + 1).map(k => k.id);
 }
+// (a multi-day task: no gap on a day it's on already; dragged from the sidebar it lands as one more day, a chip as that day)
+const dragOnDay = (f, d) => drag.oc ? (occOf(f.task, drag.oc) || {}).date === d : f.task.multi ? f.task.occ.some(o => o.date === d) : f.task.date === d;
 function calGapAt(day, split) {
   const d = day.dataset.date, f = findTask(drag.id);
-  if (!f || !MOTION() || (!drag.ids && f.task.date === d)) return calGap.hide();
+  if (!f || !MOTION() || (!drag.ids && dragOnDay(f, d))) return calGap.hide();
   const ids = calLanding(split), items = day.querySelector('.items');
   // the item the drop would sit above (dayDropBefore): the gap opens before its chip, inside its group if it's in one
   const nx = dayDropBefore(d, ids), q = nx ? `[data-id="${nx}"], [data-fid="${nx}"]` : '';
@@ -413,7 +424,7 @@ function calGapAt(day, split) {
   calGap.show(d + ':' + at, el => at < 0 ? items.appendChild(el) : items.insertBefore(el, kids[at]), h);
 }
 const CAL_CHIPS = '#grid .chip[data-id], #grid .chip[data-fid]';
-const chipKey = el => el.dataset.id ? 'c:' + el.dataset.id : 'f:' + el.dataset.fid;
+const chipKey = el => el.dataset.id ? 'c:' + el.dataset.id + (el.dataset.oc ? ':' + el.dataset.oc : '') : 'f:' + el.dataset.fid;   // (a multi-day task's: per day)
 const dropDay = e => e.target.closest('.day') || (e.target.closest('.cfb') && $(`#grid .day[data-date="${calDayAt(e.clientX, e.clientY)}"]`));
 /* Back on the chip it came from = don't reschedule: a failed attempt's chip sits on the day its task would land on
    if it were dropped anywhere else there, so without this there'd be no way to change your mind over that day. */
@@ -433,15 +444,19 @@ grid.addEventListener('drop', e => {
   if (failBail(e)) { drag = null; calGap.hide(); return; }   // dropped back on its own chip: nothing to do
   calDropOn(day, splitHeld(e));
 });
-// the drop of `drag` on a day (also a touch drag's, mobile.js): the task moves there and the chips slide into place
+// the drop of `drag` on a day (also a touch drag's, mobile.js): the task moves there and the chips slide into place.
+// A multi-day task's chip moves just that day (drag.oc); the task itself, from the sidebar, gets one more day (addOcc)
 function calDropOn(day, split) {
-  const id = drag.id, many = drag.ids, date = day.dataset.date; drag = null;
+  const id = drag.id, many = drag.ids, oc = drag.oc, date = day.dataset.date; drag = null;
+  const f = findTask(id), adding = !many && !oc && f && f.task.multi;
   // chips now (the dropped ones at the gap), and which day each was on
   const before = snapRects(CAL_CHIPS, chipKey), dayOf = new Map($$(CAL_CHIPS).map(c => [chipKey(c), c.closest('.day').dataset.date]));
   const gr = calGap.el && calGap.el.getBoundingClientRect();
-  if (gr) { let y = gr.top; (many ? movingMany(many, split) : movingIds(id, split)).forEach(k => { before.set('c:' + k, { left: gr.left, top: y, height: gr.height }); dayOf.set('c:' + k, date); y += gr.height + 4; }); }
+  if (gr && !adding) { let y = gr.top; (oc ? [id + ':' + oc] : many ? movingMany(many, split) : movingIds(id, split)).forEach(k => { before.set('c:' + k, { left: gr.left, top: y, height: gr.height }); dayOf.set('c:' + k, date); y += gr.height + 4; }); }
   calGap.hide();
   if (many) selDate(many, date, split);   // a selection from the sidebar: every task to that day
+  else if (oc) moveTask(id, date, split, oc);
+  else if (adding) addOcc(id, date);
   else moveTask(id, date, split);
   flipTo(CAL_CHIPS, chipKey, before, { fade: true, same: (el, k) => dayOf.get(k) === el.closest('.day').dataset.date });
 }

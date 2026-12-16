@@ -7,6 +7,7 @@ function showHelp() {
   <p><b>Tasks</b> (e.g., “purify GoldenGate reaction”) are organized into <b>threads</b> (e.g., “cloning”), which are organized into <b>projects</b> (e.g., “build library”). To get started, create a project with ${ui_('+ Project')} and make a thread with ${ui_('+ thread')}. You can then add tasks to your thread, or create subthreads to any depth <span class="nw">through <span class="hic">${ICON.gear}</span>.</span></p>
   <h4>Scheduling</h4>
   <p>To schedule a task, drag it onto the calendar, or click the date box and type e.g. “fri”, “11/26”, “td”, “tm”. Tasks can also be scheduled relative to one another: click the link icon <span class="hic">${ICON.link}</span> to link two tasks to the <b>same day</b> (e.g., “do transformation” and “plate cells”) or <b>next day</b> (e.g., “start overnights” and “miniprep plasmids”).</p>
+  <p>To put one task on several days, turn on <b>Multi-day</b> in its settings <span class="nw">menu <span class="hic">${ICON.gear}</span></span> and drag it onto each day. Each day is checked off on its own; the task is done once every day is.</p>
   <p>Tasks are expected to be ordered based on their number in the sidebar. Out-of-order warnings can be turned off in Settings, or for a specific thread/project by disabling <b>Ordered tasks</b> in its settings <span class="nw">menu <span class="hic">${ICON.gear}</span>.</span></p>
   <h4>Rescheduling</h4>
   <p>When rescheduling tasks, linked tasks move too, unless holding <kbd>⌥ Option</kbd> while dropping the task (this breaks links and moves only the dragged task).</p>
@@ -30,7 +31,7 @@ function showHelp() {
 function shortcutsHTML() {
   return [
     ['<kbd>⌥ Option</kbd> + drop', 'Move only the task you dragged, unlinking from other tasks if applicable'],
-    ['<kbd>⌘</kbd>-click / <kbd>⇧</kbd>-click', 'Select multiple tasks for bulk actions (a range with <kbd>⇧</kbd>)'],
+    ['Click / <kbd>⇧</kbd>-click', 'Select tasks for bulk actions (a range with <kbd>⇧</kbd>; <kbd>Esc</kbd> or a click elsewhere clears)'],
     ['<kbd>←</kbd> / <kbd>→</kbd> or <kbd>↑</kbd> / <kbd>↓</kbd>', 'Previous / next week (previous / next day in day view)'],
     ['<kbd>T</kbd>', 'Jump to today'],
     ['<kbd>C</kbd> / <kbd>D</kbd> / <kbd>-</kbd>', 'Switch to the calendar / day view / timeline (<kbd>-</kbd> again: back)'],
